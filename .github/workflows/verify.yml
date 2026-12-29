@@ -16,10 +16,13 @@ concurrency:
 jobs:
   macos:
     name: macOS build and tests
-    runs-on: macos-26
-    timeout-minutes: 12
+    runs-on: macos-15
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
     env:
-      BLOOD_TOOLCHAIN: local
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       BLOOD_TOOLCHAIN_AUTO: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,7 +37,9 @@ jobs:
           tar -xzf blood.tar.gz -C toolchain
           echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
       - name: Build, test and package
-        run: make dist target/VenaQA
+        run: |
+          xmllint --noout appcast.xml
+          make dist target/VenaQA
       - name: Check the extracted app
         working-directory: target
         run: |
@@ -42,4 +47,5 @@ jobs:
           ditto -x -k Vena-*.zip "$RUNNER_TEMP/unpacked"
           app="$RUNNER_TEMP/unpacked/Vena.app"
           codesign --verify --deep --strict "$app"
-          VENA_HOME="$RUNNER_TEMP/profile" "$app/Contents/MacOS/Vena" search '12 km to mi' | jq -e '.[0].kind == "calculator"'
+          VENA_HOME="$RUNNER_TEMP/profile" "$app/Contents/MacOS/Vena" search '12 km to mi' |
+            jq -e '.[0].kind == "calculator" and .[0].target == "7.456454306848 mi"'
