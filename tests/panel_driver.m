@@ -45,14 +45,24 @@ static void input(NSString *query) {
     check(editor != nil, @"query field lost focus");
     [editor insertText:query replacementRange:NSMakeRange(0, editor.string.length)];
 }
+static void writeCapture(NSBitmapImageRep *rep, NSString *name) {
+    NSString *path = [captureDir stringByAppendingPathComponent:[name stringByAppendingPathExtension:@"png"]];
+    check([[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES], @"write UI capture");
+}
+static void captureMark(void) {
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:512 pixelsHigh:512
+        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+    drawMark(NSMakeRect(0, 0, 512, 512), NO);
+    [NSGraphicsContext restoreGraphicsState];
+    writeCapture(rep, @"mark");
+}
 static NSBitmapImageRep *snapshot(NSWindow *window, NSString *name) {
     NSView *view = window == panel ? window.contentView : window.contentView.superview;
     NSBitmapImageRep *rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
     [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
-    if (name && captureDir.length) {
-        NSString *path = [captureDir stringByAppendingPathComponent:[name stringByAppendingPathExtension:@"png"]];
-        check([[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES], @"write UI capture");
-    }
+    if (name && captureDir.length) writeCapture(rep, name);
     return rep;
 }
 static void capture(NSString *name) {
@@ -498,6 +508,7 @@ static void drive(void) {
             check(!guide.hidden && !field.stringValue.length, @"escape from a path returns to suggestions");
             // The app icons are loaded, and the shortcut recorder hasn't changed the binding yet.
             captureAppearances(@"home");
+            if (captureDir.length) captureMark();
             [guide performClick:nil]; break;
         case 48:
             check([heading.stringValue isEqual:@"Keyboard Shortcuts"], @"open shortcuts with button"); escapeKey(); break;
@@ -611,6 +622,9 @@ static void drive(void) {
                 enqueue(@"quit"); break;
             }
             NSArray *queries = @[@"t", @"tx", @"txe", @"txed", @"12 km to mi"];
+            // Film the first search between timed edits, never inside a sample.
+            if (captureDir.length && latencies.count > 0 && latencies.count < queries.count)
+                capture([@"type-" stringByAppendingString:field.stringValue]);
             NSString *q = queries[latencies.count % queries.count];
             typedAt = nanos(); input(q); break;
         }
