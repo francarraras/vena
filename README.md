@@ -12,9 +12,9 @@ A keyboard launcher for Apple silicon Macs. Stack apps, files and folders as you
 
 [Download Vena 0.4.0](https://github.com/francarraras/vena/releases/download/v0.4.0/Vena-0.4.0-macos-arm64.zip) · [SHA-256](https://github.com/francarraras/vena/releases/download/v0.4.0/Vena-0.4.0-macos-arm64.zip.sha256)
 
-Unzip the download, quit any running copy of Vena, then drag **Vena.app** into **Applications** and open it. Look for the **V** in the menu bar, not the Dock. If you already have Vena 0.3.0, use **V → Check for Updates…** instead.
+If your **V** menu offers **Check for Updates…**, use it to update in place. Otherwise, unzip the download, quit any running copy of Vena, then drag **Vena.app** into **Applications** and open it. Look for the **V** in the menu bar, not the Dock.
 
-The app is ad-hoc signed, not notarized by Apple. macOS may block a downloaded copy. You can also [build from source](#build-from-source).
+The app is ad-hoc signed, not notarized by Apple. If macOS blocks the first open, [build from source](#build-from-source) or review [Apple’s guidance for opening downloaded apps](https://support.apple.com/en-us/102445). Only open a download you trust.
 
 1. Type `txed` and press **Tab** to stack TextEdit. Type `Downloads` directly and press **Tab** again.
 2. **⇧ Return** opens both once. Vena doesn't save this stack or log its members as recent launches. Plain **Return** still opens the highlighted result outside the workspace editor.
@@ -74,7 +74,7 @@ Search and members return JSON. `workspace` replaces an existing set with the sa
 
 ## Build from source
 
-Install Xcode Command Line Tools and put [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23) on `PATH`. Blood is pre-alpha; newer compilers may not be compatible.
+Install Xcode Command Line Tools and put [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23) on `PATH`. Blood is pre-alpha; newer compilers may not be compatible. If you use a wrapper instead of the packaged compiler, set `BLOOD_ROOT` to the toolchain directory containing its license notices.
 
 ```sh
 git clone https://github.com/francarraras/vena.git
