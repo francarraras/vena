@@ -1,5 +1,7 @@
 #import "panel.h"
 #import <sys/file.h>
+#import <sys/stat.h>
+#import <errno.h>
 #import <unistd.h>
 
 static NSData *response;
@@ -7,6 +9,10 @@ static NSMetadataQuery *search;
 static id finishedObserver;
 static NSArray *matches;
 static NSString *completedTerm;
+static NSTimer *deadline;
+static NSData *initialApps;
+static NSProgress *reading;
+static NSData *listing;
 
 static NSString *text(const uint8_t *p, size_t n) {
     return [[NSString alloc] initWithBytes:p length:n encoding:NSUTF8StringEncoding];
@@ -56,10 +62,13 @@ static NSArray *applications(void) {
     return ordered(items);
 }
 
-static NSArray *contents(NSString *dir) {
+static NSArray *contents(NSString *dir, NSProgress *progress) {
     NSMutableArray *items = [NSMutableArray array];
-    NSArray *children = [NSFileManager.defaultManager contentsOfDirectoryAtURL:[NSURL fileURLWithPath:dir isDirectory:YES] includingPropertiesForKeys:@[NSURLIsDirectoryKey] options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
+    NSURL *folderURL = [NSURL fileURLWithPath:dir.stringByExpandingTildeInPath isDirectory:YES];
+    NSArray *children = [NSFileManager.defaultManager contentsOfDirectoryAtURL:folderURL includingPropertiesForKeys:@[NSURLIsDirectoryKey] options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
+    if (!children) return nil;
     for (NSURL *child in children) {
+        if (progress.cancelled) return nil;
         NSNumber *folder;
         if (![child getResourceValue:&folder forKey:NSURLIsDirectoryKey error:nil]) continue;
         NSString *kind = !folder.boolValue ? @"file" : [child.pathExtension.lowercaseString isEqual:@"app"] ? @"app" : @"folder";
@@ -69,12 +78,50 @@ static NSArray *contents(NSString *dir) {
 }
 
 void stopSearch(void) {
+    [deadline invalidate];
+    deadline = nil;
+    [reading cancel];
+    reading = nil;
+    listing = nil;
     if (finishedObserver) [NSNotificationCenter.defaultCenter removeObserver:finishedObserver];
     finishedObserver = nil;
     [search stopQuery];
     search = nil;
     matches = nil;
     completedTerm = nil;
+}
+
+static void finishListing(NSString *term, NSData *data) {
+    stopSearch();
+    listing = data ?: [@"null" dataUsingEncoding:NSUTF8StringEncoding];
+    completedTerm = term;
+    enqueue(@"found");
+}
+
+static void limitSearch(NSString *term) {
+    deadline = [NSTimer scheduledTimerWithTimeInterval:5 repeats:NO block:^(NSTimer *timer) {
+        if (timer == deadline) finishListing(term, nil);
+    }];
+}
+
+// A cancelled read can still be blocked inside the filesystem. Let the OS
+// schedule later requests independently; only the newest token may publish.
+static void readDirectory(NSString *dir) {
+    stopSearch();
+    limitSearch(dir);
+    NSProgress *token = [NSProgress progressWithTotalUnitCount:1];
+    reading = token;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @autoreleasepool {
+            if (token.cancelled) return;
+            NSArray *files = contents(dir, token);
+            if (token.cancelled) return;
+            NSData *data = files ? [NSJSONSerialization dataWithJSONObject:files options:0 error:nil] : nil;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (token == reading) finishListing(dir, data);
+            });
+        }
+    });
 }
 
 static BOOL findFiles(NSString *term) {
@@ -101,7 +148,10 @@ static BOOL findFiles(NSString *term) {
         completedTerm = term;
         if (NSApp) enqueue(@"found");
     }];
-    if ([search startQuery]) return YES;
+    if ([search startQuery]) {
+        if (NSApp && search) limitSearch(term);
+        return YES;
+    }
     stopSearch();
     return NO;
 }
@@ -114,13 +164,28 @@ uint64_t vena_read(const uint8_t *p, size_t n, const uint8_t *v, size_t m) {
         else if ([op isEqual:@"home"]) value = NSHomeDirectory();
         else if ([op isEqual:@"shortcut"]) value = currentKey();
         else if ([op isEqual:@"type"]) value = kindOf(arg);
-        else if ([op isEqual:@"apps"]) value = applications();
-        else if ([op isEqual:@"browse"]) value = contents(arg);
+        else if ([op isEqual:@"apps"]) {
+            if (initialApps) {
+                response = initialApps;
+                initialApps = nil;
+                return response.length;
+            }
+            value = applications();
+        }
+        else if ([op isEqual:@"browse"]) {
+            value = contents(arg, nil);
+            if (!value) return 0;
+        }
         else if ([op isEqual:@"results"]) {
             if (![arg isEqual:completedTerm]) return 0;
+            completedTerm = nil;
+            if (listing) {
+                response = listing;
+                listing = nil;
+                return response.length;
+            }
             value = matches;
             matches = nil;
-            completedTerm = nil;
         }
         else if ([op isEqual:@"files"]) {
             // The CLI doesn't have the panel's event loop to deliver Spotlight notifications.
@@ -152,10 +217,22 @@ void vena_copy(uint8_t *dest, size_t length) {
 uint64_t vena_run(const uint8_t *p, size_t n, const uint8_t *v, size_t m) {
     @autoreleasepool {
         NSString *op = text(p, n), *arg = text(v, m);
-        if ([op isEqual:@"begin"]) return beginPanel(arg);
+        if ([op isEqual:@"begin"]) {
+            // Discover applications while AppKit connects to the window server.
+            dispatch_group_t ready = dispatch_group_create();
+            dispatch_group_async(ready, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                @autoreleasepool {
+                    initialApps = [NSJSONSerialization dataWithJSONObject:applications() options:0 error:nil];
+                }
+            });
+            BOOL opened = beginPanel(arg);
+            dispatch_group_wait(ready, DISPATCH_TIME_FOREVER);
+            return opened;
+        }
         else if ([op isEqual:@"bind"]) return bindKey(arg);
         else if ([op isEqual:@"hide"]) dismissPanel();
         else if ([op isEqual:@"spotlight"]) return findFiles(arg);
+        else if ([op isEqual:@"directory"]) readDirectory(arg);
         else if ([op isEqual:@"open"]) return [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:arg]];
         else if ([op isEqual:@"setting"]) return [arg hasPrefix:@"x-apple.systempreferences:"] && [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:arg]];
         else if ([op isEqual:@"reveal"]) {
@@ -176,6 +253,25 @@ uint64_t vena_run(const uint8_t *p, size_t n, const uint8_t *v, size_t m) {
     }
 }
 
+// Keep absolute paths private even when VENA_HOME points to a shared directory.
+static BOOL replaceLibrary(int directory, const char *name, const uint8_t *data, size_t len) {
+    NSString *temp = [@".vena-" stringByAppendingString:NSUUID.UUID.UUIDString];
+    const char *file = temp.fileSystemRepresentation;
+    int fd = openat(directory, file, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+    if (fd < 0) return NO;
+    while (len) {
+        ssize_t written = write(fd, data, len);
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) break;
+        len -= written;
+        data += written;
+    }
+    BOOL ok = !len && fsync(fd) == 0;
+    if (close(fd) == 0 && ok && renameat(directory, file, directory, name) == 0) return YES;
+    unlinkat(directory, file, 0);
+    return NO;
+}
+
 // Serialize GUI and CLI updates on the parent directory, not the inode we replace.
 uint64_t vena_save(const uint8_t *p, size_t n, const uint8_t *old, size_t oldLen, const uint8_t *data, size_t len) {
     @autoreleasepool {
@@ -185,12 +281,19 @@ uint64_t vena_save(const uint8_t *p, size_t n, const uint8_t *old, size_t oldLen
         int fd = open(dir.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         if (fd < 0) return 0;
         uint64_t result = 0;
-        if (flock(fd, LOCK_EX) == 0) {
-            NSData *current = [NSData dataWithContentsOfFile:path];
-            BOOL same = oldLen ? (current.length == oldLen && memcmp(current.bytes, old, oldLen) == 0) : ![fm fileExistsAtPath:path];
-            if (!same) result = 2;
-            else result = [[NSData dataWithBytesNoCopy:(void *)data length:len freeWhenDone:NO] writeToFile:path options:NSDataWritingAtomic error:nil];
-        }
+        if (flock(fd, LOCK_EX | LOCK_NB) == 0) {
+            const char *name = path.lastPathComponent.fileSystemRepresentation;
+            struct stat st;
+            BOOL exists = fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0;
+            BOOL same = !oldLen && !exists && errno == ENOENT;
+            if (oldLen && exists && S_ISREG(st.st_mode) && st.st_size == (off_t)oldLen) {
+                NSData *current = [NSData dataWithContentsOfFile:path];
+                same = current.length == oldLen && memcmp(current.bytes, old, oldLen) == 0;
+            }
+            if (exists && S_ISLNK(st.st_mode)) result = 4;
+            else if (!same) result = 2;
+            else result = replaceLibrary(fd, name, data, len);
+        } else if (errno == EWOULDBLOCK) result = 3;
         close(fd);
         return result;
     }

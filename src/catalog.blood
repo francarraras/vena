@@ -35,13 +35,14 @@ priv fn setting(title: str, pane: str, symbol: str) -> Item {
     Item { title: title.clone(), kind: "setting", target: "x-apple.systempreferences:$pane", symbol: symbol.clone() }
 }
 
-priv fn commands() -> Vec<Item> {
+priv fn commands(paused: bool) -> Vec<Item> {
     [
         command("Search Files", "files", "doc.text.magnifyingglass"),
         command("New Workspace", "new", "square.stack.3d.up.fill"),
         command("Keyboard Shortcuts", "help", "keyboard"),
         command("Change Global Shortcut", "shortcut", "command"),
         command("Refresh Applications", "refresh", "arrow.clockwise"),
+        command(if paused { "Resume Recent Launches" } else { "Pause Recent Launches" }, "history", "clock"),
         command("Clear Recent Launches", "clear", "clock.arrow.circlepath"),
         command("Quit Vena", "quit", "power"),
         setting("Displays", "com.apple.Displays-Settings.extension", "display"),
@@ -65,7 +66,8 @@ priv struct Candidate {
     priv item: Item
     priv lower: str
     priv initials: str
-    priv boost: i64
+    priv letters: u64
+    priv boost: i64 = 0
 }
 
 priv fn initials(title: str) -> str {
@@ -81,20 +83,34 @@ priv fn initials(title: str) -> str {
     std.text.lower(out)
 }
 
-priv fn candidate(move item: Item, lib: Library) -> Candidate {
-    item.alias = alias_for(lib, item.target)
-    item.pinned = lib.pins.contains(item.target)
-    let boost: i64 = if item.pinned { 120 } else { 0 }
+// A missing bit rules out a subsequence. Collisions only mean we check the full text.
+priv fn letter_mask(text: str) -> u64 {
+    let mask: u64 = 0
+    for i in 0..text.len() { mask |= 1 << (text.byte(i).to_u64() & 63) }
+    mask
+}
+
+priv fn personalize(mut c: Candidate, lib: Library) {
+    c.item.alias = alias_for(lib, c.item.target)
+    c.item.pinned = lib.pins.contains(c.item.target)
+    c.boost = if c.item.pinned { 120 } else { 0 }
+    if lib.paused { return }
     for i in 0..lib.recent.len() {
-        if lib.recent[i] == item.target { boost += 30 + i.to_i64() * 3 }
+        if lib.recent[i] == c.item.target { c.boost += 30 + i.to_i64() * 3 }
     }
+}
+
+priv fn candidate(move item: Item, lib: Library) -> Candidate {
     let lower = std.text.lower(item.title)
-    let letters = initials(item.title)
-    Candidate { item, lower, initials: letters, boost }
+    let letters = letter_mask(lower)
+    let initials = initials(item.title)
+    let c = Candidate { item, lower, initials, letters }
+    personalize(mut c, lib)
+    c
 }
 
 priv fn catalog(apps: Vec<Location>, lib: Library) -> Vec<Candidate> needs { Mac } {
-    let out: Vec<Candidate> = []
+    let out: Vec<Candidate> = Vec.with_capacity(apps.len() + lib.spaces.len() + 24)
     let seen: Set<str> = []
     for a in apps {
         if seen.insert(a.target.clone()) { out.push(candidate(location_item(a), lib)) }
@@ -110,6 +126,6 @@ priv fn catalog(apps: Vec<Location>, lib: Library) -> Vec<Candidate> needs { Mac
         let note = if count == 1 { "1 item" } else { "$count items" }
         out.push(candidate(Item { title: s.name.clone(), kind: "workspace", target: "@${s.name}", symbol: "square.stack.3d.up.fill", note }, lib))
     }
-    for item in move commands() { out.push(candidate(item, lib)) }
+    for item in move commands(lib.paused) { out.push(candidate(item, lib)) }
     out
 }

@@ -1,24 +1,28 @@
 namespace vena
 
 @derive(std.Json)
+@std.Json(deny_unknown_fields)
 priv struct Alias {
     priv target: str
     priv key: str
 }
 
 @derive(std.Json)
+@std.Json(deny_unknown_fields)
 priv struct Workspace {
     priv name: str
     priv paths: Vec<str>
 }
 
 @derive(std.Json)
+@std.Json(deny_unknown_fields)
 priv struct Library {
     priv pins: Vec<str> = []
     priv aliases: Vec<Alias> = []
     priv spaces: Vec<Workspace> = []
     priv recent: Vec<str> = []
     priv shortcut: str = "option"
+    priv paused: bool = false
 }
 
 priv struct Store {
@@ -52,6 +56,8 @@ priv fn persist(mut store: Store, move data: Library) needs { Mac } fails { Prob
     let raw = std.json.encode(data)
     let result = Mac.save(store.path, store.raw, raw)
     if result == 2 { fail Problem { message: "Library changed elsewhere. Reopen Vena to reload it." } }
+    if result == 3 { fail Problem { message: "Library is busy. Try saving again." } }
+    if result == 4 { fail Problem { message: "Cannot replace a symlink. Point VENA_HOME at the actual library folder." } }
     if result != 1 { fail Problem { message: "Could not save ${store.path}" } }
     store.data = data
     store.raw = raw

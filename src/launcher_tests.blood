@@ -23,6 +23,33 @@ test "acronyms and subsequences preserve character order and Unicode boundaries"
     assert ranked(index, "úé", "all", false).is_empty()
 }
 
+test "late exact matches displace only the last equal prefix results" {
+    let index: Vec<Candidate> = []
+    let lib = Library {}
+    for i in 100..240 {
+        index.push(demo_app("Report $i", lib))
+    }
+    index.push(demo_app("Report", lib))
+    let rows = ranked(index, "report", "all", false)
+    assert rows.len() == 80 && rows[0].title == "Report"
+    assert rows[1].title == "Report 100" && rows[79].title == "Report 178"
+}
+
+test "an alias can match even without a single shared title letter" {
+    let lib = Library {}
+    set_alias(mut lib, "/Notes.app", "xyz")?
+    let index: Vec<Candidate> = [demo_app("Notes", lib)]
+    assert ranked(index, "xy", "all", false)[0].title == "Notes"
+    assert ranked(index, "xz", "all", false).is_empty()
+}
+
+test "history paused excludes older entries without losing pins" {
+    let lib = Library { recent: ["/Notes.app"], paused: true, pins: ["/Music.app"] }
+    let index: Vec<Candidate> = [demo_app("Notes", lib), demo_app("Music", lib)]
+    let rows = ranked(index, "", "all", false)
+    assert rows.len() == 1 && rows[0].title == "Music"
+}
+
 test "app scope preserves names beginning with the scope word" {
     let lib = Library {}
     let index: Vec<Candidate> = [demo_app("Stocks", lib), demo_app("Stickies", lib), demo_app("App Store", lib)]

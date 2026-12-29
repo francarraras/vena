@@ -1,0 +1,28 @@
+namespace vena
+
+// Setup is outside b.step(). Exercise both many hits and near misses, not 2,000 identical strings.
+priv fn sample_index() -> Vec<Candidate> {
+    let index: Vec<Candidate> = Vec.with_capacity(2048)
+    let names = ["Text Editor", "Download Manager", "My Calendar", "Voice Recorder", "Café", "Keychain Access", "Studio", "Activity Monitor"]
+    let lib = Library {}
+    for i in 0..2048 {
+        let name = "${names[i % 8]} $i"
+        index.push(candidate(Item { title: name.clone(), kind: "app", target: "/Applications/Local Utilities/$name.app" }, lib))
+    }
+    index
+}
+
+priv fn measure_search(mut b: std.perf.Bencher, query: str) -> u64 {
+    let index = sample_index()
+    let checksum: u64 = 0
+    while b.step() {
+        let rows = ranked(index, query, "all", false)
+        checksum = checksum.wrapping_add(rows.len())
+        if rows.len() > 0 { checksum = checksum.wrapping_add(rows[0].target.len()) }
+    }
+    checksum
+}
+
+pub fn bench_broad(mut b: std.perf.Bencher) -> u64 { measure_search(mut b, "e") }
+pub fn bench_fuzzy(mut b: std.perf.Bencher) -> u64 { measure_search(mut b, "txed") }
+pub fn bench_miss(mut b: std.perf.Bencher) -> u64 { measure_search(mut b, "notthere") }

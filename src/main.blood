@@ -1,22 +1,32 @@
 namespace vena
 
-priv const USAGE: str = "Vena — local launcher\n  Vena search QUERY\n  Vena alias PATH KEY\n  Vena workspace NAME PATH ...\n  Vena members NAME\nRun without arguments to show the palette."
+priv const USAGE: str = "Vena — local launcher\n  Vena search QUERY          Print ranked results as JSON\n  Vena alias PATH KEY        Assign a keyword (empty key removes it)\n  Vena workspace NAME PATH ...  Create or replace an ordered set\n  Vena members NAME          Print workspace paths as JSON\nUse absolute paths. Run without arguments to show the palette."
 
 priv fn cli(args: Vec<str>, mut store: Store) -> str needs { Mac } fails { Problem } {
     let op = args[0]
-    if op == "--help" || op == "-h" { return USAGE }
     if op == "search" && args.len() >= 2 {
-        let q = std.text.join(args.slice(1, args.len()), " ")
+        let q = if args.len() == 2 { args[1].trim_start() } else { std.text.join(args.slice(1, args.len()), " ").trim_start() }
+        if answer(q, store.data) is .Some(result) {
+            let rows: Vec<Item> = [result]
+            return std.json.encode(rows)
+        }
+        let dir = directory(q)
+        if !dir.is_empty() {
+            let files = std.json.decode<Vec<Location>>(request("browse", dir)) catch {
+                std.json.Bad { .. } => fail Problem { message: "Cannot read folder: $dir" }
+            }
+            return std.json.encode(ranked(file_index(files, store.data), q[dir.len()..q.len()], "files", false))
+        }
         if file_mode(q) {
-            let term = q[5..q.len()].trim()
+            let term = file_term(q)
             let raw = request("files", term)
             let found = std.json.decode<Vec<Location>>(raw) catch {
                 std.json.Bad { .. } => fail Problem { message: "Spotlight search did not complete." }
             }
             return std.json.encode(file_items(found, term, store.data))
         }
-        let index = catalog(locations("apps", ""), store.data)
-        return std.json.encode(search(index, store.data, q, false))
+        let apps = if q.starts_with(">") || q.starts_with("@") { [] } else { locations("apps", "") }
+        return std.json.encode(search(catalog(apps, store.data), q, false))
     }
     if op == "members" && args.len() == 2 {
         let .Some(i) = space_index(store.data, args[1]) else { fail Problem { message: "No such workspace." } }
@@ -39,6 +49,10 @@ priv fn cli(args: Vec<str>, mut store: Store) -> str needs { Mac } fails { Probl
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     provide { Mac } {
         let args = std.os.args()
+        if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
+            std.sys.Stdio.write_out("$USAGE\n")?
+            return 0
+        }
         let gui = args.is_empty() || args[0].starts_with("-psn_")
         let store = load(library_path()) catch {
             e => {

@@ -4,8 +4,12 @@ namespace vena
 priv struct Hit { priv index: u64, priv score: i64 }
 
 // A preference can break ties, but cannot beat an exact name or steal an alias.
-priv fn score(c: Candidate, key: str) -> i64 {
+priv fn score(c: Candidate, key: str, mask: u64) -> i64 {
     if !c.item.alias.is_empty() && c.item.alias == key { return 10000 }
+    if (c.letters & mask) != mask {
+        if !c.item.alias.is_empty() && c.item.alias.starts_with(key) { return 7500 + c.boost }
+        return 0
+    }
     if c.lower == key { return 9000 + c.boost }
     let length = std.num.min(100, c.lower.len()).to_i64()
     if c.lower.starts_with(key) { return 8000 - length + c.boost }
@@ -67,58 +71,62 @@ priv fn suggested(c: Candidate) -> i64 {
 priv fn ranked(index: Vec<Candidate>, input: str, scope: str, building: bool) -> Vec<Item> {
     let key = std.text.lower(input.trim_view())
     let full = if scope == "apps" && !key.is_empty() { "app $key" } else { "" }
-    let hits: Vec<Hit> = []
+    let mask = letter_mask(key)
+    let hits: Vec<Hit> = Vec.with_capacity(std.num.min(index.len(), 80))
     for i in 0..index.len() {
         let c = index[i]
         if building && !local_item(c.item) { continue }
         if scope == "commands" && c.item.kind != "command" && c.item.kind != "setting" { continue }
         if scope == "spaces" && c.item.kind != "workspace" { continue }
         if scope == "apps" && c.item.kind != "app" { continue }
-        let points = if !key.is_empty() { score(c, key) } else if scope == "all" { suggested(c) } else { 1 + c.boost }
+        let points = if !key.is_empty() { score(c, key, mask) } else if scope == "all" { suggested(c) } else { 1 + c.boost }
         // “app st” is both a category search and the start of “App Store”.
         if !full.is_empty() && c.lower.starts_with(full) {
             points = std.num.max(points, if c.lower == full { 9000 + c.boost } else { 8500 + c.boost })
         }
         // Spotlight can also find diacritic-insensitive hits that the local scorer misses.
-        if points > 0 || scope == "spotlight" { hits.push(Hit { index: i, score: points }) }
+        if points > 0 || scope == "spotlight" {
+            // Strict comparison preserves discovery order for ties, even at the cutoff.
+            hits.insert_top_k(Hit { index: i, score: points }, 80) { a, b => a.score > b.score }
+        }
     }
-    hits.sort_by { a, b => b.score.cmp(a.score).then(a.index.cmp(b.index)) }
-    let out: Vec<Item> = []
-    for i in 0..std.num.min(80, hits.len()) { out.push(index[hits[i].index].item.clone()) }
+    let out: Vec<Item> = Vec.with_capacity(hits.len())
+    for hit in hits { out.push(index[hit.index].item.clone()) }
     out
 }
 
-priv fn file_items(move found: Vec<Location>, term: str, lib: Library) -> Vec<Item> {
+priv fn file_index(move found: Vec<Location>, lib: Library) -> Vec<Candidate> {
     let index: Vec<Candidate> = Vec.with_capacity(found.len())
     for loc in move found {
         index.push(candidate(Item { title: loc.title, target: loc.target, kind: loc.kind }, lib))
     }
-    ranked(index, term, "spotlight", false)
+    index
 }
 
-priv fn browse(input: str, lib: Library) -> Vec<Item> needs { Mac } {
-    let path = if input.starts_with("~/") { "${request("home", "")}${input[1..input.len()]}" } else { input.clone() }
-    let at = path.rfind("/") ?? 0
-    let dir = path[0..at + 1]
-    let needle = path[at + 1..path.len()]
-    let index: Vec<Candidate> = []
-    for loc in locations("browse", dir) { index.push(candidate(location_item(loc), lib)) }
-    ranked(index, needle, "files", false)
+priv fn file_items(move found: Vec<Location>, term: str, lib: Library) -> Vec<Item> {
+    ranked(file_index(found, lib), term, "spotlight", false)
 }
 
-priv fn search(index: Vec<Candidate>, lib: Library, input: str, building: bool) -> Vec<Item> needs { Mac } {
-    let q = input.trim_start()
-    if q.starts_with("/") || q.starts_with("~/") { return browse(q, lib) }
+priv fn directory(input: str) -> str {
+    let q = input.trim_start_view()
+    if !q.starts_with("/") && !q.starts_with("~/") { return "" }
+    let at = input.rfind("/") ?? 0
+    input[input.len() - q.len()..at + 1].clone()
+}
+
+priv fn answer(input: str, lib: Library) -> Option<Item> {
+    let q = input.trim_view()
+    let value = calculate(q)?
+    for a in lib.aliases {
+        if std.text.eq_fold(a.key, q) { return .None }
+    }
+    .Some(Item { title: value.clone(), target: value, kind: "calculator", symbol: "equal", note: "Calculator" })
+}
+
+priv fn search(index: Vec<Candidate>, input: str, building: bool) -> Vec<Item> {
+    let q = input.trim_start_view()
     if q.starts_with("@") { return ranked(index, q[1..q.len()], "spaces", building) }
     if q.starts_with(">") { return ranked(index, q[1..q.len()], "commands", building) }
     if q.starts_with("app ") { return ranked(index, q[4..q.len()], "apps", building) }
-    if !building {
-        for a in lib.aliases {
-            if std.text.eq_fold(a.key, q.trim_view()) { return ranked(index, q, "all", false) }
-        }
-        if calculate(q) is .Some(value) {
-            return [Item { title: value.clone(), target: value, kind: "calculator", symbol: "equal", note: "Calculator" }]
-        }
-    }
     ranked(index, q, "all", building)
 }

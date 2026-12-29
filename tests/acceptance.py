@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 import subprocess
@@ -76,6 +77,53 @@ class Acceptance(unittest.TestCase):
         for query in ('9 / 0', '6 + * 2'):
             with self.subTest(query=query):
                 self.assertNotIn('calculator', [row['kind'] for row in self.search(query)])
+
+    def test_alias_has_priority_over_an_expression(self):
+        target = self.file('Calculations.txt')
+        self.vena('alias', target, '1+2')
+        self.assertEqual(self.first('1+2')['target'], target)
+        self.vena('alias', target, '')
+        self.assertEqual(self.first('1+2')['target'], '3')
+
+    def test_browsing_reports_an_unavailable_folder_not_an_empty_one(self):
+        missing = str(self.root / 'Absent') + '/'
+        self.vena('search', missing, reject=True)
+        self.assertEqual(self.search(str(self.home) + '/'), [])
+
+    def test_refuse_a_future_library_but_keep_help_available(self):
+        library = self.home / 'library.json'
+        saved = b'{"spaces":[],"schema":99,"profiles":{"main":{}}}'
+        library.write_bytes(saved)
+        self.vena('alias', self.file('Test.txt'), 'zz', reject=True)
+        self.assertEqual(library.read_bytes(), saved)
+        self.assertIn('workspace', self.vena('--help'))
+
+    def test_linked_library_and_target_are_not_overwritten(self):
+        link = self.home / 'library.json'
+        original = self.other / 'library.json'
+        self.vena('workspace', 'Keep', self.file('Do not lose.txt'), home=self.other)
+        saved = original.read_bytes()
+        link.symlink_to(original)
+        self.vena('alias', self.file('Note.txt'), 'link', reject=True)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(original.read_bytes(), saved)
+
+    def test_library_is_private_and_busy_writes_are_recoverable(self):
+        library = self.home / 'library.json'
+        note = self.file('Notes.txt')
+        self.vena('workspace', 'One', note)
+        self.assertEqual(library.stat().st_mode & 0o077, 0)
+        original = library.read_bytes()
+        fd = os.open(self.home, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.vena('alias', note, 'busy', reject=True)
+            self.assertEqual(library.read_bytes(), original)
+        finally:
+            os.close(fd)
+        self.vena('alias', note, 'busy')
+        self.assertEqual(self.first('busy')['target'], note)
+        self.assertEqual(self.array('members', 'One'), [note])
 
     def test_replace_and_find_an_ordered_workspace(self):
         name = 'Studio Review'

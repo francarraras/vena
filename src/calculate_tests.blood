@@ -17,6 +17,27 @@ test "calculate keeps decimal answers clean" {
     assert calculate("1 / (0.1 + 0.2 - 0.3)").is_none()
 }
 
+test "calculate keeps tiny decimals and carries through leading zeros" {
+    assert calculate("1 / 9223372036854775807") == .Some("0.000000000000000000108420217249")
+    assert calculate("-1 / 3000000000000000000") == .Some("-0.000000000000000000333333333333")
+    assert calculate("9999999999999 / 100000000000001") == .Some("0.1")
+    assert calculate("999999999999999999 / 1000000000000000001") == .Some("1")
+    let exact = "0.00000000000000000021684043449710088680149056017398834228515625"
+    assert calculate("$exact * 4611686018427387904") == .Some("1")
+    assert calculate("1 / 4611686018427387904") == .Some(exact)
+}
+
+test "calculate checks overflow after cancellation" {
+    assert calculate("9223372036854775807.00 - 1") == .Some("9223372036854775806")
+    assert calculate("4611686018427387903.5 * 2") == .Some("9223372036854775807")
+    assert calculate("9223372036854775807 - 9223372036854775807/2") == .Some("4611686018427387903.5")
+    assert calculate("-9223372036854775807/3 - 9223372036854775807/6") == .Some("-4611686018427387903.5")
+    assert calculate("(9223372036854775807/3 - 9223372036854775807/2) * 6") == .Some("-9223372036854775807")
+    assert calculate("9223372036854775807.1 - 1").is_none()
+    assert calculate("0.0000000000000000001 * 10").is_none()
+    assert calculate("1/9223372036854775807 + 1/2").is_none()
+}
+
 test "calculate preserves integer precision and refuses overflow" {
     assert calculate("9007199254740992 + 1") == .Some("9007199254740993")
     assert calculate("9223372036854775807 * (1 / 9223372036854775807)") == .Some("1")
@@ -35,6 +56,8 @@ test "calculate converts scales and offsets in either direction" {
     assert calculate("-40 °c in °f") == .Some("-40 °F")
     assert calculate("1 gb to mb") == .Some("1000 MB")
     assert calculate("1 GiB to MiB") == .Some("1024 MiB")
+    assert calculate("1 B to TiB") == .Some("0.0000000000009094947017729282379150390625 TiB")
+    assert calculate("9223372036854775805 F to C") == .Some("5124095576030430985 °C")
     assert calculate("1 lb in oz") == .Some("16 oz")
     assert calculate("273.15 K to °C") == .Some("0 °C")
     assert calculate("1.5 hours IN minutes") == .Some("90 min")
@@ -44,6 +67,7 @@ test "calculate leaves ordinary searches and incomplete input alone" {
     for query in [
         "", "mail", "-12.45", "(+7)", "3d printer", "1 +", "2(3)", "1+2.3.4",
         "1 + .", "(2+3", "2+3)", "1+2x", "1+2π", "1/(-0)", "4/(2-2)",
+        "1. + 2", ".%", "1.2.3 + 4", "2%3", "1.0.0 km to m", "1e3 + 1",
     ] {
         assert calculate(query).is_none()
     }

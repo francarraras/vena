@@ -17,6 +17,8 @@ static NSMutableArray *events;
 static BOOL showing;
 static EventHotKeyRef hotKey;
 static NSString *binding;
+static NSCache<NSString *, NSImage *> *appIcons;
+static BOOL rendering;
 
 static NSTextField *label(NSRect frame, CGFloat size, NSFontWeight weight, unsigned color) {
     NSTextField *l = [NSTextField labelWithString:@""];
@@ -88,6 +90,8 @@ static NSString *shortcutTitle(void) {
     return self;
 }
 - (void)configure:(NSDictionary *)item {
+    if ([self.objectValue isEqual:item]) return;
+    self.objectValue = item;
     NSString *kind = item[@"kind"], *symbol = item[@"symbol"], *note = item[@"note"];
     BOOL staged = [item[@"staged"] boolValue], pinned = [item[@"pinned"] boolValue];
     if (symbol.length) {
@@ -101,22 +105,38 @@ static NSString *shortcutTitle(void) {
         _icon.imageScaling = NSImageScaleProportionallyUpOrDown;
         _icon.contentTintColor = nil;
         _icon.layer.backgroundColor = nil;
-        _icon.image = [NSWorkspace.sharedWorkspace iconForFile:item[@"target"]];
+        NSString *path = item[@"target"];
+        if ([kind isEqual:@"app"]) {
+            NSImage *image = [appIcons objectForKey:path];
+            if (!image) {
+                image = [NSWorkspace.sharedWorkspace iconForFile:path];
+                [appIcons setObject:image forKey:path];
+            }
+            _icon.image = image;
+        } else {
+            _icon.image = [NSWorkspace.sharedWorkspace iconForFile:path];
+        }
     }
     _name.stringValue = item[@"title"];
     _alias.stringValue = item[@"alias"];
     _detail.stringValue = note.length || [kind isEqual:@"action"] ? note : [kind isEqual:@"app"] ? @"Application" : [kind isEqual:@"setting"] ? @"System Settings" : kind.capitalizedString;
     _detail.toolTip = symbol.length ? nil : item[@"target"];
     _flag.hidden = !staged && !pinned;
-    _flag.image = [NSImage imageWithSystemSymbolName:staged ? @"checkmark.circle.fill" : @"pin.fill" accessibilityDescription:staged ? @"Staged" : @"Pinned"];
-    _flag.contentTintColor = ink(staged ? 0x86dfbb : 0xff9c87, 1);
+    if (!_flag.hidden) {
+        _flag.image = [NSImage imageWithSystemSymbolName:staged ? @"checkmark.circle.fill" : @"pin.fill" accessibilityDescription:staged ? @"Staged" : @"Pinned"];
+        _flag.contentTintColor = ink(staged ? 0x86dfbb : 0xff9c87, 1);
+    }
     CGFloat w = MIN(200, _detail.fittingSize.width + 4), end = width - 39 - w;
     _detail.frame = NSMakeRect(end, 16, w, 19);
     _flag.frame = NSMakeRect(end - 27, 16, 17, 17);
-    CGFloat a = MIN(110, _alias.fittingSize.width + 5);
-    CGFloat n = MIN(end - 81 - a - (_flag.hidden ? 0 : 27), _name.fittingSize.width + 4);
+    CGFloat n = end - 81 - (_flag.hidden ? 0 : 27);
+    _alias.hidden = !_alias.stringValue.length;
+    if (!_alias.hidden) {
+        CGFloat a = MIN(110, _alias.fittingSize.width + 5);
+        n = MIN(n - a, _name.fittingSize.width + 4);
+        _alias.frame = NSMakeRect(63 + n, 17, a, 17);
+    }
     _name.frame = NSMakeRect(55, 15, n, 21);
-    _alias.frame = NSMakeRect(63 + n, 17, a, 17);
     self.accessibilityLabel = [NSString stringWithFormat:@"%@, %@%@", _name.stringValue, _detail.stringValue, staged ? @", staged" : pinned ? @", pinned" : @""];
 }
 @end
@@ -125,11 +145,12 @@ static void choose(NSInteger i) {
     if (!rows.count) return;
     NSInteger n = (NSInteger)rows.count;
     i = (i % n + n) % n;
-    [table selectRowIndexes:[NSIndexSet indexSetWithIndex:i] byExtendingSelection:NO];
+    if (table.selectedRow != i) [table selectRowIndexes:[NSIndexSet indexSetWithIndex:i] byExtendingSelection:NO];
     [table scrollRowToVisible:i];
 }
 
 static void caption(NSButton *b, NSString *title, BOOL accent) {
+    if ([b.title isEqual:title]) return;
     b.attributedTitle = [[NSAttributedString alloc] initWithString:title attributes:@{NSFontAttributeName: [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium], NSForegroundColorAttributeName:ink(accent ? 0xffb09e : 0xd5d1da, 1)}];
     b.accessibilityLabel = title;
 }
@@ -153,7 +174,7 @@ static void footerContent(void) {
     if (!message.length && root && !item) message = @"Try ⌘ F to search files";
     hint.stringValue = message ?: @"";
     hint.toolTip = message;
-    guide.hidden = message.length > 0;
+    guide.hidden = message.length > 0 || !root;
     caption(guide, [NSString stringWithFormat:@"?   Shortcuts     ·     %@", shortcutTitle()], NO);
     save.hidden = !root || ![page[@"count"] integerValue] || [page[@"notice"] length];
 }
@@ -197,18 +218,19 @@ static VenaHost *host;
 - (NSTableRowView *)tableView:(NSTableView *)view rowViewForRow:(NSInteger)i {
     return [VenaSelection new];
 }
-- (void)tableViewSelectionDidChange:(NSNotification *)note { footerContent(); }
+- (void)tableViewSelectionDidChange:(NSNotification *)note { if (!rendering) footerContent(); }
 - (void)controlTextDidChange:(NSNotification *)note { enqueue(@"input"); }
 - (void)windowDidResignKey:(NSNotification *)note { dismissPanel(); }
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
-    if (!visible) enqueue(@"show");
+    if (!showing || !panel.visible) enqueue(@"show");
+    else [panel makeKeyAndOrderFront:nil];
     return YES;
 }
 - (void)button:(id)sender {
     if (sender == secondary) enqueue([page[@"tool"] isEqual:@"Actions"] ? @"actions" : @"back");
     else if (sender == save) enqueue(@"save");
-    else if (sender == files) enqueue([field.stringValue hasPrefix:@"file "] ? @"back" : @"files");
-    else if (sender == guide) enqueue(@"help");
+    else if (sender == files) enqueue([page[@"file_search"] boolValue] ? @"back" : @"files");
+    else if (sender == guide) enqueue(@"guide");
     else if (sender == table && table.clickedRow < 0) return;
     else enqueue(@"open");
 }
@@ -236,6 +258,9 @@ static void createPanel(void) {
     panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorTransient;
     panel.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     VenaBackdrop *view = [[VenaBackdrop alloc] initWithFrame:frame];
+    view.wantsLayer = YES;
+    appIcons = [NSCache new];
+    appIcons.countLimit = 128;
     panel.contentView = view;
     field = [[NSTextField alloc] initWithFrame:NSMakeRect(64, 19, width - 200, 31)];
     field.delegate = host; field.bordered = NO; field.drawsBackground = NO;
@@ -280,6 +305,8 @@ void vena_present(const uint8_t *p, size_t n) {
     @autoreleasepool {
         if (!showing) return;
         NSData *data = [NSData dataWithBytesNoCopy:(void *)p length:n freeWhenDone:NO];
+        rendering = YES;
+        NSArray *previous = rows;
         page = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         rows = page[@"rows"];
         CGFloat h = top + footer + (rows.count ? MIN((NSInteger)rows.count, maxRows) * rowHeight : 74);
@@ -293,14 +320,18 @@ void vena_present(const uint8_t *p, size_t n) {
             y = round(NSMaxY(visible) - MAX(8, (visible.size.height - (top + maxRows * rowHeight + footer)) * .38));
         }
         frame.origin.y = y - h; frame.size.height = h;
-        [panel setFrame:frame display:NO];
-        scroll.frame = NSMakeRect(10, top, width - 20, h - top - footer);
-        hint.frame = NSMakeRect(23, h - 32, width - 316, 20);
-        guide.frame = NSMakeRect(12, h - 37, 184, 27);
-        save.frame = NSMakeRect(107, h - 37, 90, 27);
-        primary.frame = NSMakeRect(width - 267, h - 37, 133, 27);
-        secondary.frame = NSMakeRect(width - 130, h - 37, 109, 27);
-        heading.stringValue = page[@"heading"];
+        BOOL resized = !previous || panel.frame.size.height != h;
+        if (!NSEqualRects(panel.frame, frame)) [panel setFrame:frame display:NO];
+        if (resized) {
+            scroll.frame = NSMakeRect(10, top, width - 20, h - top - footer);
+            hint.frame = NSMakeRect(23, h - 32, width - 316, 20);
+            guide.frame = NSMakeRect(12, h - 37, 222, 27);
+            save.frame = NSMakeRect(107, h - 37, 90, 27);
+            primary.frame = NSMakeRect(width - 267, h - 37, 133, 27);
+            secondary.frame = NSMakeRect(width - 130, h - 37, 109, 27);
+            [panel.contentView setNeedsDisplay:YES];
+        }
+        if (![heading.stringValue isEqual:page[@"heading"]]) heading.stringValue = page[@"heading"];
         BOOL modeChanged = ![field.placeholderAttributedString.string isEqual:page[@"placeholder"]];
         if (modeChanged) {
             [field abortEditing];
@@ -309,10 +340,12 @@ void vena_present(const uint8_t *p, size_t n) {
         BOOL changed = modeChanged || ![field.stringValue isEqual:page[@"input"]];
         if (changed) field.stringValue = page[@"input"];
         files.hidden = ![page[@"tool"] isEqual:@"Actions"];
-        caption(files, [field.stringValue hasPrefix:@"file "] ? @"Exit   esc" : @"Files   ⌘ F", NO);
-        empty.hidden = rows.count > 0; empty.stringValue = page[@"empty"];
-        [table reloadData];
+        caption(files, [page[@"file_search"] boolValue] ? @"Exit   esc" : @"Files   ⌘ F", NO);
+        empty.hidden = rows.count > 0;
+        if (!empty.hidden) empty.stringValue = page[@"empty"];
+        if (![previous isEqualToArray:rows]) [table reloadData];
         if (rows.count) choose(MIN([page[@"index"] integerValue], (NSInteger)rows.count - 1));
+        rendering = NO;
         footerContent();
         if (NSApp.hidden) [NSApp unhideWithoutActivation];
         if (!panel.visible) [panel makeKeyAndOrderFront:nil];
@@ -321,14 +354,20 @@ void vena_present(const uint8_t *p, size_t n) {
             changed = YES;
         }
         if (changed) field.currentEditor.selectedRange = NSMakeRange(field.stringValue.length, 0);
-        [panel.contentView setNeedsDisplay:YES];
         [panel displayIfNeeded];
         [NSApp updateWindows];
     }
 }
 
 void enqueue(NSString *name) {
-    [events addObject:@{@"name":name, @"input":field.stringValue ?: @"", @"index":@(MAX(table.selectedRow, 0))}];
+    // One edit can produce multiple text-service notifications. Never coalesce
+    // across an action: Return must apply to the results for the preceding edit.
+    BOOL wake = !events.count;
+    BOOL afterEdit = [events.lastObject[@"name"] isEqual:@"input"];
+    if (afterEdit && [name isEqual:@"input"]) [events removeLastObject];
+    NSInteger index = afterEdit ? 0 : MAX(table.selectedRow, 0);
+    [events addObject:@{@"name":name, @"input":field.stringValue ?: @"", @"index":@(index)}];
+    if (!wake) return;
     // Text services, metadata notifications and global hotkeys may arrive inside nextEvent.
     [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:YES];
 }
@@ -353,7 +392,7 @@ NSDictionary *nextEvent(void) {
         }
         NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:NSDate.distantFuture inMode:NSDefaultRunLoopMode dequeue:YES];
         if (event) [NSApp sendEvent:event];
-        [NSApp updateWindows];
+        if (!events.count && event.type != NSEventTypeApplicationDefined) [NSApp updateWindows];
     }
 }
 
@@ -429,7 +468,9 @@ BOOL beginPanel(NSString *shortcut) {
     addMenuItem(@"Quit Vena", @"quit");
     EventTypeSpec spec = {kEventClassKeyboard, kEventHotKeyPressed};
     if (InstallApplicationEventHandler(onHotKey, 1, &spec, NULL, NULL) == noErr) {
-        if (!bindKey(shortcut) && !bindKey(@"control") && !bindKey(@"v")) bindKey(@"option");
+        for (NSString *key in [NSOrderedSet orderedSetWithArray:@[shortcut, @"option", @"control", @"v"]]) {
+            if (bindKey(key)) break;
+        }
     }
     enqueue(@"show");
     return YES;

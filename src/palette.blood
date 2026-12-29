@@ -16,6 +16,9 @@ priv struct Session {
     priv notice: str = ""
     priv files: Vec<Item> = []
     priv pending_term: str = ""
+    priv directory: str = ""
+    priv entries: Vec<Candidate> = []
+    priv unavailable: bool = false
 }
 
 @derive(std.Json)
@@ -31,6 +34,7 @@ priv struct Page {
     priv tool: str = ""
     priv count: u64 = 0
     priv building: bool = false
+    priv file_search: bool = false
 }
 
 priv fn option(title: str, op: str, move badge: (str, str)) -> Item {
@@ -87,9 +91,15 @@ priv fn filtered(move items: Vec<Item>, input: str) -> Vec<Item> {
     items
 }
 
-priv fn file_mode(text: str) -> bool { text.starts_with("file ") }
+priv fn file_mode(text: str) -> bool { text.trim_start_view().starts_with("file ") }
 
-priv fn heading(q: str) -> str {
+priv fn file_term(text: str) -> str {
+    let q = text.trim_start_view()
+    q[5..q.len()].trim()
+}
+
+priv fn heading(text: str) -> str {
+    let q = text.trim_start_view()
     if q.is_empty() { return "Suggestions" }
     if file_mode(q) { return "Files" }
     if q.starts_with("~/") || q.starts_with("/") { return "Browse" }
@@ -110,17 +120,23 @@ priv fn page(s: Session, index: Vec<Candidate>, lib: Library) -> Page needs { Ma
                 p.heading = if s.editing.is_empty() { "New Workspace" } else { "Editing ${s.editing}" }
                 p.placeholder = "Find apps, files or folders…"
             }
-            if file_mode(s.input) {
+            let q = s.input.trim_start_view()
+            if !s.directory.is_empty() {
+                p.rows = ranked(s.entries, q[s.directory.len()..q.len()], "files", false)
+                p.empty = if s.unavailable { "Cannot read this folder" } else if !s.pending_term.is_empty() { "Loading folder…" } else if s.entries.is_empty() { "Folder is empty" } else { "No matching names in this folder" }
+            } else if file_mode(s.input) {
+                p.file_search = true
                 p.rows = s.files.clone()
                 for row in mut p.rows {
                     row.alias = alias_for(lib, row.target)
                     row.pinned = lib.pins.contains(row.target)
                 }
-                p.empty = if s.input.trim_view() == "file" { "Type a file name to search your home folder" } else if !s.pending_term.is_empty() { "Searching…" } else { "No matching files" }
+                p.empty = if s.unavailable { "Spotlight unavailable. Edit your search to retry." } else if s.input.trim_view() == "file" { "Type a file name to search your home folder" } else if !s.pending_term.is_empty() { "Searching…" } else { "No matching files" }
+            } else if !s.building && answer(q, lib) is .Some(result) {
+                p.rows = [result]
             } else {
-                p.rows = search(index, lib, s.input, s.building)
-                if s.input.starts_with("@") { p.empty = "No workspaces found. Stage items with Tab, then press ⌘ S." }
-                if p.heading == "Browse" { p.empty = "Folder empty, unavailable or no matching names" }
+                p.rows = search(index, q, s.building)
+                if q.starts_with("@") { p.empty = "No workspaces found. Stage items with Tab, then press ⌘ S." }
             }
             for row in mut p.rows { row.staged = s.staged.contains(row.target) }
             if p.count > 0 || s.building { p.hint = "${p.count} staged" }
