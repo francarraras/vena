@@ -1,4 +1,5 @@
 BLOOD ?= blood
+BLOOD_ROOT ?= $(dir $(realpath $(shell command -v $(BLOOD))))
 APP := target/Vena.app
 BIN := $(APP)/Contents/MacOS/Vena
 ICON := target/Vena.icns
@@ -46,11 +47,12 @@ $(ICON): native/icon.m native/mark.h
 	target/icon target/Vena.iconset
 	iconutil -c icns target/Vena.iconset -o $@
 
-$(BIN): package.blood $(wildcard src/*.blood native/*) Info.plist $(ICON) $(SPARKLE_HEADERS)/Sparkle.h
+$(BIN): Makefile package.blood $(wildcard src/*.blood native/*) Info.plist LICENSE $(ICON) $(SPARKLE_HEADERS)/Sparkle.h
 	rm -rf $(APP)
-	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources $(APP)/Contents/Frameworks
+	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources/Blood $(APP)/Contents/Frameworks
 	cp Info.plist $(APP)/Contents/
-	cp $(ICON) $(APP)/Contents/Resources/
+	cp $(ICON) LICENSE $(APP)/Contents/Resources/
+	cd "$(BLOOD_ROOT)" && cp LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt "$(CURDIR)/$(APP)/Contents/Resources/Blood/"
 	cp $(SPARKLE_SDK)/LICENSE $(APP)/Contents/Resources/Sparkle-LICENSE.txt
 	ditto $(SPARKLE_FRAMEWORK) $(APP)/Contents/Frameworks/Sparkle.framework
 	$(BLOOD) build vena.main -o $@

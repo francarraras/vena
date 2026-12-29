@@ -8,14 +8,13 @@ A keyboard launcher for Apple silicon Macs. Stack apps, files and folders as you
 
 ## Try it in a minute
 
-**Early access, 0.3.0.** Targets macOS 15 or newer on arm64. Use Xcode Command Line Tools and [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23) on `PATH`. Blood is pre-alpha; newer compilers may not be compatible. Build locally from source: the development app is ad-hoc signed, not notarized, and macOS may block a downloaded copy. No service or API key is required.
+**Early access · Apple silicon · macOS 15 or later**
 
-```sh
-git clone https://github.com/francarraras/vena.git
-cd vena
-make check
-make run
-```
+[Download Vena 0.4.0](https://github.com/francarraras/vena/releases/download/v0.4.0/Vena-0.4.0-macos-arm64.zip) · [SHA-256](https://github.com/francarraras/vena/releases/download/v0.4.0/Vena-0.4.0-macos-arm64.zip.sha256)
+
+If your **V** menu offers **Check for Updates…**, use it to update in place. Otherwise, unzip the download, quit any running copy of Vena, then drag **Vena.app** into **Applications** and open it. Look for the **V** in the menu bar, not the Dock.
+
+The app is ad-hoc signed, not notarized by Apple. If macOS blocks the first open, [build from source](#build-from-source) or review [Apple’s guidance for opening downloaded apps](https://support.apple.com/en-us/102445). Only open a download you trust.
 
 1. Type `txed` and press **Tab** to stack TextEdit. Type `Downloads` directly and press **Tab** again.
 2. **⇧ Return** opens both once. Vena doesn't save this stack or log its members as recent launches. Plain **Return** still opens the highlighted result outside the workspace editor.
@@ -73,9 +72,20 @@ v=target/Vena.app/Contents/MacOS/Vena
 
 Search and members return JSON. `workspace` replaces an existing set with the same name. An empty alias removes it. Use absolute paths. The CLI never launches search results.
 
-## Contribute
+## Build from source
+
+Install Xcode Command Line Tools and put [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23) on `PATH`. Blood is pre-alpha; newer compilers may not be compatible. If you use a wrapper instead of the packaged compiler, set `BLOOD_ROOT` to the toolchain directory containing its license notices.
+
+```sh
+git clone https://github.com/francarraras/vena.git
+cd vena
+make check
+make run
+```
 
 The first `make` downloads the pinned Sparkle SDK and checks its SHA-256 digest. Run `make sparkle` to prepare the framework and headers before using `blood` commands directly. Development builds do not require a signing key.
+
+## Contribute
 
 - `make check`: native Blood tests, check/lint, bundle verification and isolated CLI tests.
 - `make ui-check`: in a logged-in desktop session with Spotlight available. Briefly shows a real test panel with a disposable profile, exercises two temporary background apps through Launch Services, and reports first presentation, recall and edit latency. These are app timings through AppKit drawing, not screen refresh times.
