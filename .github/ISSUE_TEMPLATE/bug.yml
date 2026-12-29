@@ -1,0 +1,42 @@
+name: Report a bug
+description: Something in Vena didn't work as expected.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: This report is public. Use sample searches and replace personal names and file paths. Don't attach your library.json.
+  - type: input
+    id: version
+    attributes:
+      label: Vena version and build
+      description: Look under Settings → Software Updates. For a source build, include the commit and Blood version.
+      placeholder: 0.4.0 (build 5)
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      description: See Apple menu → About This Mac.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the smallest example and any keyboard shortcuts you used.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happened instead?
+      description: Include any error message with private details removed.
+    validations:
+      required: true
