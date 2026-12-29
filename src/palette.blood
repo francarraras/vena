@@ -97,7 +97,8 @@ priv fn help_rows() -> Vec<Item> {
         option("Calculate or convert units", "math", ("equal", "12 km to mi")),
         option("Actions for a result", "back", ("list.bullet", "⌘ K")),
         option("Pin or unpin a result", "back", ("pin", "⌘ P")),
-        option("Vena Settings: change global shortcut", "shortcut", ("gearshape", "⌘ ,"))
+        option("Vena Settings: change global shortcut", "shortcut", ("gearshape", "⌘ ,")),
+        option("Switch appearance", "shortcut", ("circle.lefthalf.filled", "⌘ 1 / 2 / 3"))
     ]
 }
 

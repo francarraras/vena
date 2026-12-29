@@ -1,5 +1,5 @@
 #import "settings.h"
-#import "mark.h"
+#import "appearance.h"
 #import "panel.h"
 #import "shortcut.h"
 #import "updates.h"
@@ -20,9 +20,9 @@ static const CGFloat width = 504, inset = 24, rowHeight = 43;
 - (void)drawRect:(NSRect)dirty {
     BOOL active = [self.identifier isEqual:currentKey()];
     NSRect b = self.bounds;
-    [(active ? ink(0x432e2c, 1) : ink(0x29292b, 1)) setFill]; NSRectFill(b);
+    [ink(active ? 0x352550 : 0x201a2e, 1) setFill]; NSRectFill(b);
     if (self.cell.isHighlighted) { [ink(0xffffff, .08) setFill]; NSRectFillUsingOperation(b, NSCompositingOperationSourceOver); }
-    NSColor *accent = ink(0xff9c82, 1);
+    NSColor *accent = ink(VenaAccent, 1);
     NSBezierPath *circle = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(15, 14, 15, 15)];
     [(active ? accent : ink(0x85858b, 1)) setStroke]; circle.lineWidth = 1.5; [circle stroke];
     if (active) {
@@ -30,12 +30,12 @@ static const CGFloat width = 504, inset = 24, rowHeight = 43;
         [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(18.5, 17.5, 8, 8)] fill];
     }
     [self.title drawAtPoint:NSMakePoint(42, 13) withAttributes:@{
-        NSFontAttributeName:[NSFont systemFontOfSize:14 weight:NSFontWeightMedium], NSForegroundColorAttributeName:ink(0xf5f4f3, 1)
+        NSFontAttributeName:[NSFont systemFontOfSize:14 weight:NSFontWeightMedium], NSForegroundColorAttributeName:ink(VenaPaper, 1)
     }];
     CGFloat right = NSWidth(b) - 13;
     for (NSString *key in self.caps.reverseObjectEnumerator) {
         NSDictionary *style = @{NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightMedium],
-                                NSForegroundColorAttributeName:active ? accent : ink(0xd4d3d7, 1)};
+                                NSForegroundColorAttributeName:active ? accent : ink(VenaPaper, 1)};
         NSSize size = [key sizeWithAttributes:style];
         CGFloat w = MAX(25, ceil(size.width) + 14);
         NSRect cap = NSMakeRect(right - w, 10, w, 23);
@@ -53,7 +53,7 @@ static const CGFloat width = 504, inset = 24, rowHeight = 43;
     NSTextField *_active, *_notice, *_historyDetail;
     NSButton *_record, *_keyboard, *_clear, *_done;
     NSSwitch *_remember;
-    NSView *_choices, *_updates, *_history;
+    NSView *_choices, *_appearance, *_updates, *_history;
     NSString *_message;
     BOOL _warning, _showKeyboard;
 }
@@ -62,7 +62,7 @@ static const CGFloat width = 504, inset = 24, rowHeight = 43;
     NSTextField *label = [NSTextField labelWithString:text];
     label.frame = frame;
     label.font = [NSFont systemFontOfSize:size weight:secondary ? NSFontWeightRegular : NSFontWeightSemibold];
-    label.textColor = ink(secondary ? 0xbdbcc2 : 0xf5f4f3, 1);
+    label.textColor = ink(secondary ? VenaTone : VenaPaper, 1);
     [parent addSubview:label];
     return label;
 }
@@ -90,7 +90,8 @@ static const CGFloat width = 504, inset = 24, rowHeight = 43;
     self.releasedWhenClosed = NO;
     self.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;
     self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    self.backgroundColor = ink(0x1c1c1e, 1);
+    self.titlebarAppearsTransparent = YES;
+    self.backgroundColor = ink(0x141020, 1);
     SettingsView *view = [[SettingsView alloc] initWithFrame:bounds];
     self.contentView = view;
     NSImageView *logo = [NSImageView imageViewWithImage:[NSImage imageWithSize:NSMakeSize(40, 40) flipped:NO drawingHandler:^BOOL(NSRect r) {
@@ -126,6 +127,18 @@ static const CGFloat width = 504, inset = 24, rowHeight = 43;
     [view addSubview:_notice];
     _keyboard = [self button:@"Open Keyboard Settings…" action:@selector(openKeyboard:) in:view frame:NSMakeRect(inset - 5, 0, 192, 31)];
 
+    _appearance = [self section:54];
+    [self label:@"Appearance" in:_appearance frame:NSMakeRect(inset, 18, 130, 19) size:14 secondary:NO];
+    NSSegmentedControl *looks = [NSSegmentedControl segmentedControlWithLabels:@[@"Orbit", @"Accelerate", @"Eclipse"]
+        trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(chooseLook:)];
+    looks.identifier = @"appearance";
+    looks.accessibilityLabel = @"Appearance";
+    looks.toolTip = @"In the launcher, use ⌘1 for Orbit, ⌘2 for Accelerate or ⌘3 for Eclipse.";
+    looks.frame = NSMakeRect(width - inset - 288, 12, 288, 30);
+    looks.selectedSegmentBezelColor = ink(0x7941bf, 1);
+    looks.selectedSegment = launcherLook();
+    [_appearance addSubview:looks];
+
     _updates = [self section:70];
     [self label:@"Software Updates" in:_updates frame:NSMakeRect(inset, 17, 250, 19) size:14 secondary:NO];
     NSDictionary *info = NSBundle.mainBundle.infoDictionary;
@@ -146,13 +159,14 @@ static const CGFloat width = 504, inset = 24, rowHeight = 43;
     _clear = [self button:@"Clear History…" action:@selector(history:) in:_history frame:NSMakeRect(inset - 5, 69, 124, 32)];
     _done = [self button:@"Done" action:@selector(performClose:) in:_history frame:NSMakeRect(width - inset - 80, 69, 85, 32)];
     _done.identifier = @"done";
+    _done.bezelColor = ink(0x7941bf, 1);
     _done.keyEquivalent = @"\r";
     return self;
 }
 
 - (void)showMessage:(NSString *)message warning:(BOOL)warning keyboard:(BOOL)keyboard {
     _notice.stringValue = message;
-    _notice.textColor = ink(warning ? 0xffab90 : 0xbdbcc2, 1);
+    _notice.textColor = ink(warning ? 0xffbcaa : VenaTone, 1);
     CGFloat w = width - 2 * inset;
     CGFloat h = ceil([_notice.cell cellSizeForBounds:NSMakeRect(0, 0, w, CGFLOAT_MAX)].height);
     _notice.frame = NSMakeRect(inset, NSMaxY(_choices.frame) + 12, w, h);
@@ -162,7 +176,8 @@ static const CGFloat width = 504, inset = 24, rowHeight = 43;
         [_keyboard setFrameOrigin:NSMakePoint(inset - 5, y + 6)];
         y = NSMaxY(_keyboard.frame);
     }
-    [_updates setFrameOrigin:NSMakePoint(0, y + 18)];
+    [_appearance setFrameOrigin:NSMakePoint(0, y + 18)];
+    [_updates setFrameOrigin:NSMakePoint(0, NSMaxY(_appearance.frame))];
     [_history setFrameOrigin:NSMakePoint(0, NSMaxY(_updates.frame))];
     // A longer warning must not move a different shortcut under the pointer.
     NSRect frame = [self frameRectForContentRect:NSMakeRect(0, 0, width, NSMaxY(_history.frame))];
@@ -213,6 +228,10 @@ static const CGFloat width = 504, inset = 24, rowHeight = 43;
     [self displayIfNeeded];
 }
 
+- (void)chooseLook:(NSSegmentedControl *)sender {
+    if (_recording) [self stopRecording];
+    setLauncherLook(sender.selectedSegment);
+}
 - (void)choose:(NSButton *)button { enqueuePreference(button.identifier); }
 - (void)recordCurrentShortcut { enqueuePreference(currentKey()); }
 - (void)record:(id)sender {

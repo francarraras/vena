@@ -1,8 +1,12 @@
 #pragma once
 #import <AppKit/AppKit.h>
 
+@interface VenaButton : NSButton
+@property(nonatomic, readonly) BOOL hovered;
+@end
+
 // A real button with a drawn shortcut, not a second, inert control.
-@interface VenaKeyButton : NSButton
+@interface VenaKeyButton : VenaButton
 + (instancetype)on:(NSView *)parent target:(id)target action:(SEL)action;
 - (void)label:(NSString *)label key:(NSString *)key accent:(BOOL)accent;
 - (CGFloat)placeBefore:(CGFloat)right at:(CGFloat)y;
