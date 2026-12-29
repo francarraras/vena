@@ -1,0 +1,45 @@
+name: Verify Vena
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  macos:
+    name: macOS build and tests
+    runs-on: macos-26
+    timeout-minutes: 12
+    env:
+      BLOOD_TOOLCHAIN: local
+      BLOOD_TOOLCHAIN_AUTO: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Blood 0.0.23 for Apple silicon
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --proto '=https' -o blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-macos-arm64.tar.gz
+          echo 'f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355  blood.tar.gz' | shasum -a 256 -c -
+          mkdir toolchain
+          tar -xzf blood.tar.gz -C toolchain
+          echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
+      - name: Build, test and package
+        run: make dist target/VenaQA
+      - name: Check the extracted app
+        working-directory: target
+        run: |
+          shasum -a 256 -c Vena-*.zip.sha256
+          ditto -x -k Vena-*.zip "$RUNNER_TEMP/unpacked"
+          app="$RUNNER_TEMP/unpacked/Vena.app"
+          codesign --verify --deep --strict "$app"
+          VENA_HOME="$RUNNER_TEMP/profile" "$app/Contents/MacOS/Vena" search '12 km to mi' | jq -e '.[0].kind == "calculator"'
