@@ -33,4 +33,6 @@ priv struct Event {
     priv name: str
     priv input: str
     priv index: u64
+    // A stack button addresses a chip, not the selected result row.
+    priv selection: u64 = 0
 }

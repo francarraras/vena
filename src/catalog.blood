@@ -70,15 +70,19 @@ priv struct Candidate {
     priv boost: i64 = 0
 }
 
+// The ranker and match ink must agree on word starts, including camel case.
+priv fn initial(prev: u32, c: u32) -> bool {
+    if c < 128 && !std.text.is_ascii_alnum(c.to_u8()) { return false }
+    return (prev < 128 && !std.text.is_ascii_alnum(prev.to_u8())) ||
+        (prev >= 'a' && prev <= 'z' && c >= 'A' && c <= 'Z')
+}
+
 priv fn initials(title: str) -> str {
     let out = ""
-    let start = true
-    let was_lower = false
+    let prev = std.text.Char(0)
     for c in title.chars() {
-        let word = c >= 128 || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-        if word && (start || (was_lower && c >= 'A' && c <= 'Z')) { std.text.push_scalar(mut out, c) }
-        was_lower = c >= 'a' && c <= 'z'
-        start = !word
+        if initial(prev, c) { std.text.push_scalar(mut out, c) }
+        prev = c
     }
     std.text.lower(out)
 }

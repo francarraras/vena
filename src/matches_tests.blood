@@ -1,0 +1,26 @@
+namespace vena
+
+test "title matches prefer a contiguous span over initials or earlier scattered letters" {
+    assert match_positions("TextEdit", " tE ") == [0, 1]
+    assert match_positions("System Settings", "se") == [7, 8]
+}
+
+test "title matches pick word and camel-case initials before interior letters" {
+    assert match_positions("Visual Studio Code", "vSc") == [0, 7, 14]
+    assert match_positions("PasteSheet", "ps") == [0, 5]
+    assert match_positions("TextEdit", "txed") == [0, 2, 4, 5]
+}
+
+test "title matches count original scalars across supplementary and length-changing lowercase" {
+    assert match_positions("𐐀İCafé", "CAFÉ") == [2, 3, 4, 5]
+    assert match_positions("𐐀İCafé", "𐐨é") == [0, 5]
+    assert match_positions("Café Música", "éÚ") == [3, 6]
+    assert match_positions("Café Música", "úé").is_empty()
+}
+
+test "blank, alias-only and partial matches leave the title unmarked" {
+    assert match_positions("Notes", "  ").is_empty()
+    assert match_positions("Notes", "xyz").is_empty()
+    assert match_positions("Notes", "ntz").is_empty()
+    assert match_positions("Notes", "nno").is_empty()
+}

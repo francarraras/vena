@@ -1,0 +1,49 @@
+namespace vena
+
+priv fn match_initials(title: str, key: str, mut positions: Vec<u64>) -> bool {
+    let wanted = key.chars()
+    let prev = std.text.Char(0)
+    let i: u64 = 0
+    for c in title.chars() {
+        if initial(prev, c) {
+            let .Some(ch) = wanted.next() else { return false }
+            if std.text.lower_char(c) != ch { return false }
+            positions.push(i)
+        }
+        prev = c
+        i += 1
+    }
+    wanted.next().is_none()
+}
+
+priv fn match_positions(title: str, query: str) -> Vec<u64> {
+    let key = std.text.lower(query.trim_view())
+    if key.is_empty() { return [] }
+    let lower = std.text.lower(title)
+    if key.len() > lower.len() { return [] }
+    let width = key.char_count()
+    let exact = (try lower.find(key)).ok()
+    if width == 1 && exact.is_none() { return [] }
+    let positions: Vec<u64> = Vec.with_capacity(width)
+    if exact is .Some(at) {
+        // Simple lowercase preserves scalar positions, not byte offsets.
+        let first = lower[0..at].char_count()
+        for i in 0..width { positions.push(first + i) }
+        return positions
+    }
+    if match_initials(title, key, mut positions) { return positions }
+    positions.clear()
+    let chars = lower.chars()
+    let i: u64 = 0
+    for wanted in key.chars() {
+        loop {
+            let .Some(c) = chars.next() else { return [] }
+            i += 1
+            if c == wanted {
+                positions.push(i - 1)
+                break
+            }
+        }
+    }
+    positions
+}

@@ -1,0 +1,83 @@
+namespace vena
+
+priv fn stack_key(mut s: Session, mut store: Store, move name: str, index: u64, rows: Vec<Item>) needs { Mac } fails { Problem } {
+    let e = Event { name, index, input: s.input.clone() }
+    let _ = handle(mut s, e, rows, mut store)?
+}
+
+test "Tab across searches puts a removed and reselected path last" {
+    provide { Mac } {
+        let s = Session {}
+        let store = Store { path: "" }
+        let index = file_index([
+            Location { title: "Mixer", kind: "app", target: "/Mixer.app" },
+            Location { title: "Intro.wav", kind: "file", target: "/Song/Intro.wav" },
+            Location { title: "Tracks", kind: "folder", target: "/Song/Tracks" }
+        ], store.data)
+        let queries: Vec<str> = ["Tracks", "Intro.wav", "Mixer", "Intro.wav", "Intro.wav"]
+        for input in move queries {
+            let _ = handle(mut s, Event { name: "input", index: 0, input }, [], mut store)?
+            let p = page(s, index, store.data)
+            stack_key(mut s, mut store, "stage", p.index, p.rows)?
+            assert s.mode == .Search
+        }
+        assert s.staged == ["/Song/Tracks", "/Mixer.app", "/Song/Intro.wav"]
+    }
+}
+
+test "Stack preview and removal use collection order even when same-named results are reversed" {
+    provide { Mac } {
+        let store = Store { path: "" }
+        let s = Session {
+            input: "file Plan"
+            files: [
+                Item { title: "Plan", kind: "file", target: "/West/Plan" },
+                Item { title: "Plan", kind: "file", target: "/East/Plan" }
+            ]
+            staged: ["/East/Plan", "/West/Plan", "/Z", "/A", "/Y", "/B", "/X"]
+        }
+        let p = page(s, [], store.data)
+        assert p.count == 7 && p.stack.len() >= 2 && p.stack.len() <= p.count
+        for i in 0..p.stack.len() { assert p.stack[i] == s.staged[i] }
+        stack_key(mut s, mut store, "remove-stack", 1, p.rows)?
+        assert s.staged == ["/East/Plan", "/Z", "/A", "/Y", "/B", "/X"]
+    }
+}
+
+test "Backspace removes only the last collected path and only after clearing the search" {
+    provide { Mac } {
+        let store = Store { path: "" }
+        let s = Session { input: "draft", staged: ["/One", "/Two", "/Three"] }
+        stack_key(mut s, mut store, "unstack", 0, [])?
+        assert s.staged == ["/One", "/Two", "/Three"]
+        let _ = handle(mut s, Event { name: "input", index: 0, input: "" }, [], mut store)?
+        stack_key(mut s, mut store, "unstack", 0, [])?
+        assert s.staged == ["/One", "/Two"]
+    }
+}
+
+test "Leaving workspace naming keeps the Stack until Escape in search" {
+    provide { Mac } {
+        let store = Store { path: "" }
+        let s = Session { staged: ["/Design", "/Draft"] }
+        stack_key(mut s, mut store, "save", 0, [])?
+        assert s.mode == .Name && s.input.is_empty()
+        stack_key(mut s, mut store, "unstack", 0, [])?
+        stack_key(mut s, mut store, "back", 0, [])?
+        assert s.mode == .Search && s.staged == ["/Design", "/Draft"]
+        stack_key(mut s, mut store, "back", 0, [])?
+        assert s.staged.is_empty() && store.data.spaces.is_empty()
+    }
+}
+
+test "Opening a missing Stack with no search result fails without losing picks or writing history" {
+    provide { Mac } {
+        let store = Store { path: "", data: Library { recent: ["/dev/null/Prior.app"] } }
+        let s = Session { input: "unmatched", staged: ["/dev/null/Absent.app", "/dev/null/Absent.txt"] }
+        let p = page(s, [], store.data)
+        assert p.rows.is_empty()
+        assert (try stack_key(mut s, mut store, "open-stack", p.index, p.rows)).is_err()
+        assert s.staged == ["/dev/null/Absent.app", "/dev/null/Absent.txt"]
+        assert store.raw.is_empty() && store.data.spaces.is_empty() && store.data.recent == ["/dev/null/Prior.app"]
+    }
+}

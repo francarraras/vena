@@ -90,16 +90,22 @@ priv fn command_action(mut s: Session, op: str, mut store: Store) -> str needs {
     ""
 }
 
+// Resolve every member before the first handoff. A missing item leaves the
+// whole selection intact so it can be removed without restarting the search.
+priv fn open_paths(paths: Vec<str>) needs { Mac } fails { Problem } {
+    for path in paths {
+        if request("type", path).is_empty() { fail Problem { message: "Missing: $path" } }
+    }
+    for path in paths {
+        if Mac.run("open", path) == 0 { fail Problem { message: "Cannot open $path" } }
+    }
+}
+
 priv fn open_item(mut s: Session, item: Item, mut store: Store) -> str needs { Mac } fails { Problem } {
     if item.kind == "command" { return command_action(mut s, item.target, mut store)? }
     if item.kind == "workspace" {
         let .Some(i) = space_index(store.data, item.title) else { fail Problem { message: "Workspace no longer exists." } }
-        for path in store.data.spaces[i].paths {
-            if request("type", path).is_empty() { fail Problem { message: "Missing: $path" } }
-        }
-        for path in store.data.spaces[i].paths {
-            if Mac.run("open", path) == 0 { fail Problem { message: "Cannot open $path" } }
-        }
+        open_paths(store.data.spaces[i].paths)?
     } else {
         let op = match item.kind { "calculator" => "copy", "setting" => "setting", _ => "open" }
         if Mac.run(op, item.target) == 0 { fail Problem { message: "Cannot $op ${item.title}" } }
@@ -126,8 +132,8 @@ priv fn act(mut s: Session, op: str, item: Item, mut store: Store) -> str needs 
     if op == "stage" || (op == "open" && s.building) {
         if !local_item(item) { fail Problem { message: "Choose an app, folder or file." } }
         toggle(mut s.staged, item.target)
-        if s.building { query(mut s, "") }
-        return ""
+        if s.building && s.directory.is_empty() && !file_mode(s.input) { query(mut s, "") }
+        return "stacked"
     }
     if op == "open" { return open_item(mut s, item, mut store)? }
     if item.kind == "calculator" { return "" }
@@ -200,7 +206,21 @@ priv fn handle(mut s: Session, e: Event, rows: Vec<Item>, mut store: Store) -> s
         return ""
     }
     s.notice = ""
+    if s.mode == .Search && e.name == "remove-stack" {
+        s.index = e.selection
+        let _ = s.staged.try_remove(e.index)
+        return ""
+    }
     s.index = e.index
+    if s.mode == .Search && e.name == "unstack" {
+        if s.input.is_empty() && !s.staged.is_empty() { let _ = s.staged.try_remove(s.staged.len() - 1) }
+        return ""
+    }
+    if s.mode == .Search && e.name == "open-stack" {
+        if s.staged.is_empty() { fail Problem { message: "Press Tab to stack an app, file or folder first." } }
+        open_paths(s.staged)?
+        return "hide"
+    }
     if e.name == "guide" && s.mode == .Search {
         enter(mut s, .Help, "")
         return ""
@@ -230,6 +250,11 @@ priv fn handle(mut s: Session, e: Event, rows: Vec<Item>, mut store: Store) -> s
     }
     if (s.mode == .Name || s.mode == .Alias) && (e.name == "open" || e.name == "save") {
         return submit(mut s, mut store)?
+    }
+    if s.mode == .Actions && e.name == "stage" && local_item(s.subject) {
+        let subject = s.subject.clone()
+        back(mut s)
+        return act(mut s, "stage", subject, mut store)?
     }
     if s.mode != .Search && e.name != "open" { return "" }
     let .Some(row) = rows.get_view(e.index) else { return "" }
@@ -311,6 +336,7 @@ priv fn launch(mut store: Store) -> u8 needs { Mac, std.sys.Fs } {
             for c in mut s.entries { personalize(mut c, store.data) }
         }
         let model = page(s, index, store.data)
+        if action == "stacked" { model.select_from = .Some(stack_selection_start(s)) }
         Mac.present(std.json.encode(model))
         rows = model.rows
     }

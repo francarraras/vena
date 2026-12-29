@@ -48,7 +48,45 @@ static void capture(NSString *name) {
     check([[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES], @"write UI capture");
 }
 static BOOL firstIs(NSString *title) { return [rows.firstObject[@"title"] isEqual:title]; }
+static void typeNext(NSString *query) {
+    NSTextView *editor = (NSTextView *)field.currentEditor;
+    check(editor && NSEqualRanges(editor.selectedRange, NSMakeRange(0, editor.string.length)), @"next search should not require Command-A");
+    [editor insertText:query replacementRange:editor.selectedRange];
+}
+
+static NSButton *stackButton(NSString *title) {
+    for (NSView *v in stackBar.subviews) {
+        if ([v isKindOfClass:NSButton.class] && [((NSButton *)v).title isEqual:title]) return (NSButton *)v;
+    }
+    check(NO, @"missing stack control");
+    return nil;
+}
+
+static void launchStack(void) {
+    NSString *root = NSProcessInfo.processInfo.environment[@"VENA_HOME"];
+    switch (step++) {
+        case 0: input(@"venafirst"); break;
+        case 1:
+            check([rows.firstObject[@"target"] isEqual:[root stringByAppendingPathComponent:@"First.app"]], @"first isolated target");
+            stageKey(); break;
+        case 2: typeNext(@"venasecond"); break;
+        case 3:
+            check([rows.firstObject[@"target"] isEqual:[root stringByAppendingPathComponent:@"Second.app"]], @"second isolated target");
+            stageKey(); break;
+        case 4: typeNext(@"vena-no-result-cd3932b3"); break;
+        case 5:
+            check(!rows.count && [page[@"count"] intValue] == 2, @"stack available even with no result");
+            key(kVK_Return, @"\r", NSEventModifierFlagShift);
+            if ([launchCheck isEqual:@"stack-ready"]) enqueue(@"quit");
+            break;
+        default:
+            check([launchCheck isEqual:@"stack-missing"] && [page[@"notice"] hasPrefix:@"Missing:"] && [page[@"count"] intValue] == 2, @"missing member keeps the whole stack");
+            enqueue(@"quit");
+    }
+}
+
 static void drive(void) {
+    if ([launchCheck hasPrefix:@"stack-"]) { launchStack(); return; }
     if (launchCheck) {
         switch (step++) {
             case 0: input(@"@Launch check"); break;
@@ -70,10 +108,10 @@ static void drive(void) {
     switch (step++) {
         case 0:
             check(panel.visible && field.currentEditor && rows.count, @"launch into search");
-            capture(@"home"); input(@"txed"); break;
+            input(@"txed"); break;
         case 1:
             check(firstIs(@"TextEdit"), @"fuzzy search");
-            capture(@"match"); actionsKey(); break;
+            actionsKey(); break;
         case 2:
             check(firstIs(@"Open"), @"actions for TextEdit");
             capture(@"actions"); escapeKey(); break;
@@ -210,15 +248,83 @@ static void drive(void) {
         case 57:
             check([heading.stringValue isEqual:@"TextEdit"] && firstIs(@"Open"), @"queued action uses the new selection");
             escapeKey(); break;
-        case 58:
+        case 58: {
             check(firstIs(@"TextEdit"), @"back after rapid action restores selection");
+            VenaCell *cell = [table viewAtColumn:0 row:0 makeIfNecessary:NO];
+            NSAttributedString *title = cell.name.attributedStringValue;
+            NSColor *lit = [title attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL];
+            check(![lit isEqual:[title attribute:NSForegroundColorAttributeName atIndex:1 effectiveRange:NULL]] &&
+                  [lit isEqual:[title attribute:NSForegroundColorAttributeName atIndex:4 effectiveRange:NULL]], @"show why txed matches TextEdit");
+            check(!stage.hidden, @"discoverable stack action");
+            capture(@"match");
+            [stage performClick:nil]; break;
+        }
+        case 59: typeNext(@"Downloads"); break;
+        case 60:
+            check(firstIs(@"Downloads"), @"typing replaced the selected query");
+            stageKey(); break;
+        case 61: typeNext(@"trml"); break;
+        case 62:
+            check(firstIs(@"Terminal") && ![rows.firstObject[@"staged"] boolValue], @"only prior selections are stacked");
+            capture(@"stack"); stageKey(); break;
+        case 63: typeNext(@"Calculator"); break;
+        case 64: stageKey(); break;
+        case 65: {
+            check([page[@"count"] intValue] == 4 && [page[@"stack"] count] == 3, @"overflow counts every item");
+            NSButton *more = stackButton(@"+1");
+            capture(@"overflow"); [more performClick:nil]; break;
+        }
+        case 66:
+            check(rows.count == 4 && firstIs(@"TextEdit") && [rows.lastObject[@"title"] isEqual:@"Calculator"], @"review all collected items in order");
+            escapeKey(); break;
+        case 67: [stackButton(@"Downloads") performClick:nil]; break;
+        case 68:
+            check([page[@"count"] intValue] == 3 && [page[@"stack"][1] hasSuffix:@"/Terminal.app"], @"remove only the clicked member");
+            input(@""); break;
+        case 69: key(kVK_Delete, @"\177", 0); break;
+        case 70:
+            check([page[@"count"] intValue] == 2 && [page[@"stack"][1] hasSuffix:@"/Terminal.app"], @"Backspace undoes last pick");
+            capture(@"stack-home"); escapeKey(); break;
+        case 71:
+            check(!stackBar && ![page[@"count"] intValue] && field.currentEditor, @"Escape discards the stack without losing focus");
+            // Capture this real home frame after the system icon service has populated the images.
+            capture(@"home"); input(@">new workspace"); break;
+        case 72:
+            check(firstIs(@"New Workspace"), @"find the workspace builder"); enterKey(); break;
+        case 73: input(@"txed"); break;
+        case 74: actionsKey(); break;
+        case 75:
+            check(firstIs(@"Add to Stack"), @"builder offers adding, not launching"); stageKey(); break;
+        case 76:
+            check([page[@"count"] intValue] == 1 && field.stringValue.length == 0, @"Tab in the action drawer stacks its subject");
+            escapeKey(); break;
+        case 77:
+            check(!stackBar && firstIs(@"Finder"), @"return to search after leaving a draft");
+            input(@"/System/Applications/TextEd"); break;
+        case 78:
+            if ([page[@"empty"] isEqual:@"Loading folder…"]) { step--; break; }
+            check(firstIs(@"TextEdit"), @"choose first sibling in a folder"); stageKey(); break;
+        case 79: {
+            NSTextView *editor = (NSTextView *)field.currentEditor;
+            check([[editor.string substringWithRange:editor.selectedRange] isEqual:@"TextEd"], @"Tab preserves folder prefix");
+            [editor insertText:@"Calculator" replacementRange:editor.selectedRange]; break;
+        }
+        case 80:
+            check(firstIs(@"Calculator") && [field.stringValue isEqual:@"/System/Applications/Calculator"], @"typing filters the same folder");
+            stageKey(); break;
+        case 81: escapeKey(); break;
+        case 82:
+            check([page[@"count"] intValue] == 2 && [heading.stringValue isEqual:@"Suggestions"], @"exit scope with both siblings");
+            escapeKey(); break;
+        case 83:
+            check(!stackBar, @"discard sibling stack");
             latencies = [NSMutableArray array];
             // Fall through to timed native events, including the real field, Blood and AppKit display.
             __attribute__((fallthrough));
         default: {
             if (latencies.count == repetitions) {
                 [latencies sortUsingSelector:@selector(compare:)];
-                fprintf(stderr,"UI: passed launch, actions, workspace create/edit/remove, aliases, pin, paths, math, Spotlight, privacy, rapid input and recall\n");
+                fprintf(stderr,"UI: passed Stack, matches, launch, actions, workspace create/edit/remove, aliases, pin, paths, math, Spotlight, privacy, rapid input and recall\n");
                 fprintf(stderr,"Field edit through displayIfNeeded, n=%lu: median %.2f ms, p95 %.2f ms\n",
                     (unsigned long)repetitions, latencies[repetitions / 2].doubleValue, latencies[repetitions * 95 / 100 - 1].doubleValue);
                 enqueue(@"quit"); break;

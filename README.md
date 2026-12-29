@@ -1,21 +1,23 @@
 # Vena
 
-A keyboard launcher for Apple silicon Macs. Find apps, files and settings, convert units, or open the tools for a whole project with one keyword. Built with [Blood](https://github.com/anomalyco/blood) and AppKit. No accounts, AI, telemetry, subscription or extension runtime.
+A keyboard launcher for Apple silicon Macs. Stack apps, files and folders as you search. Open the set once or name it and use it again. Built with [Blood](https://github.com/anomalyco/blood) and AppKit. No accounts, AI, telemetry, subscription or extension runtime.
 
-![Vena showing a keyboard search for TextEdit](Preview.png)
+![Vena showing a Stack while you keep searching](Preview.png)
 
 ## Try it in a minute
 
-**Early access, 0.2.0.** Targets macOS 15 or newer on arm64. Use Xcode Command Line Tools and [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23) on `PATH`. Blood is pre-alpha; newer compilers may not be compatible. Build locally from source: the development app is ad-hoc signed, not notarized, and macOS may block a downloaded copy. No service or API key is required.
+**Early access, 0.3.0.** Targets macOS 15 or newer on arm64. Use Xcode Command Line Tools and [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23) on `PATH`. Blood is pre-alpha; newer compilers may not be compatible. Build locally from source: the development app is ad-hoc signed, not notarized, and macOS may block a downloaded copy. No service or API key is required.
 
 ```sh
 make check
 make run
 ```
 
-1. Type `txed` and press **Tab** to stage TextEdit. Replace the query with `Downloads` and press **Tab** again.
-2. Press **⌘ S**, name it `Writing`, then press **Return**. Find it again with `@writing`.
-3. Press **⌘ K**, choose **Set Alias**, type `desk` and save. Next time type `desk` and press **Return** to open both. A workspace opens an ordered list of paths; it does not restore windows or documents from earlier sessions.
+1. Type `txed` and press **Tab** to stack TextEdit. Type `Downloads` directly and press **Tab** again.
+2. **⇧ Return** opens both once. Vena doesn't save this stack or log its members as recent launches. Plain **Return** still opens the highlighted result outside the workspace editor.
+3. To keep a stack instead, press **⌘ S**, name it `Writing` and press **Return**. Find it with `@writing`. Use **⌘ K** → **Set Alias** to give it a shorter keyword.
+
+In file search or a folder, **Tab** selects just the filename. Type the next name to stay in that scope, or **Esc** to leave it with your stack intact. Click a chip to remove it, or use **Backspace** in an empty search to undo your last pick. **+N** shows the full list before saving. Escape from regular search clears the stack. Closing the panel discards it. A saved workspace reopens paths in order, not window layouts.
 
 Summon Vena with **⌥ Space** or the V in the menu bar. If the shortcut is taken, check the menu for **⌃ ⌥ Space** or **⌃ ⌥ V**. If all are taken, the menu still works. Search `> change global shortcut` to switch. To quit, use **⌘ Q** while the panel is open, or the menu.
 
@@ -56,6 +58,6 @@ Search and members return JSON. `workspace` replaces an existing set with the sa
 
 `src/` contains Blood ranking, calculator, workspace storage and UI state; `native/` bridges the panel, hotkey, Spotlight, filesystem and Launch Services. For a bug report include macOS, `blood --version`, the smallest reproducing query and expected result. Replace personal paths and names first. Changes should include a failing case where practical.
 
-The optional `Vena-Bloodshot-source.zip` contains the demo scene and five captures, not an app dependency. Extract it into a Bloodshot source checkout at `6ec06a28b1957b1719ffedb4e9dbbbc68ff23489`. With the engine set up, run `./scripts/bloodshot verify vena` and `./scripts/bloodshot render vena target/Vena.mp4 --backend ffmpeg`.
+The optional `Vena-Bloodshot-source.zip` from 0.2 contains the original demo scene and five captures, not an app dependency. Extract it into a Bloodshot source checkout at `6ec06a28b1957b1719ffedb4e9dbbbc68ff23489`. With the engine set up, run `./scripts/bloodshot verify vena` and `./scripts/bloodshot render vena target/Vena.mp4 --backend ffmpeg`.
 
 [MIT license](LICENSE). Vena is independent of Anomaly and Raycast.

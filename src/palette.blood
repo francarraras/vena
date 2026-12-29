@@ -35,6 +35,10 @@ priv struct Page {
     priv count: u64 = 0
     priv building: bool = false
     priv file_search: bool = false
+    priv stack: Vec<str> = []
+    @std.Json(omit_empty)
+    priv select_from: Option<u64> = .None
+    priv matches: Vec<Vec<u64>> = []
 }
 
 priv fn option(title: str, op: str, move badge: (str, str)) -> Item {
@@ -51,15 +55,17 @@ priv fn primary(item: Item) -> str {
     }
 }
 
-priv fn actions(item: Item) -> Vec<Item> {
-    let out: Vec<Item> = [option(primary(item), "open", ("arrow.up.forward.app", "↩"))]
+priv fn actions(item: Item, building: bool) -> Vec<Item> {
+    let label = if item.staged { "Remove from Stack" } else { "Add to Stack" }
+    let out: Vec<Item> = []
+    if building { out.push(option(label, "stage", ("square.stack.3d.up", "↩"))) }
+    else { out.push(option(primary(item), "open", ("arrow.up.forward.app", "↩"))) }
     if item.kind == "calculator" { return out }
     if local_item(item) {
         out.push(option("Reveal in Finder", "reveal", ("folder", "⌘ ↩")))
         out.push(option("Copy Path", "copy", ("doc.on.doc", "⇧ ⌘ C")))
         if item.kind == "folder" { out.push(option("Browse Folder", "browse", ("list.bullet", "⌘ →"))) }
-        let label = if item.staged { "Remove from Selection" } else { "Add to Workspace" }
-        out.push(option(label, "stage", ("square.stack.3d.up", "Tab")))
+        if !building { out.push(option(label, "stage", ("square.stack.3d.up", "Tab"))) }
     }
     if item.kind == "workspace" {
         out.push(option("Edit Workspace", "edit", ("square.and.pencil", "")))
@@ -76,8 +82,10 @@ priv fn help_rows() -> Vec<Item> {
         option("Browse a folder by path", "home", ("folder", "~/")),
         option("Show commands and settings", "commands", ("chevron.right", ">")),
         option("Find a workspace", "spaces", ("square.stack.3d.up", "@")),
-        option("Stage an app, file or folder", "new", ("plus.square", "Tab")),
-        option("Name and save staged items", "new", ("square.and.arrow.down", "⌘ S")),
+        option("Add to or remove from stack", "back", ("square.stack.3d.up", "Tab")),
+        option("Open stack once", "back", ("arrow.up.forward.app", "⇧ ↩")),
+        option("Save stack as a workspace", "new", ("square.and.arrow.down", "⌘ S")),
+        option("Remove last item when search is empty", "back", ("delete.left", "⌫")),
         option("Calculate or convert units", "math", ("equal", "12 km to mi")),
         option("Actions for a result", "back", ("list.bullet", "⌘ K")),
         option("Pin or unpin a result", "back", ("pin", "⌘ P")),
@@ -98,6 +106,17 @@ priv fn file_term(text: str) -> str {
     q[5..q.len()].trim()
 }
 
+// Tab replaces just the filename in Spotlight and folder browsing. The field
+// editor uses UTF-16 offsets, while Blood's len() counts UTF-8 bytes.
+priv fn stack_selection_start(s: Session) -> u64 {
+    let leading = s.input.len() - s.input.trim_start_view().len()
+    if file_mode(s.input) { return leading + 5 }
+    if s.directory.is_empty() { return 0 }
+    let units = leading
+    for c in s.directory.chars() { units += if c > 0xffff { 2 } else { 1 } }
+    units
+}
+
 priv fn heading(text: str) -> str {
     let q = text.trim_start_view()
     if q.is_empty() { return "Suggestions" }
@@ -109,12 +128,21 @@ priv fn heading(text: str) -> str {
     "Results"
 }
 
+// Decorations travel only to AppKit, never into the public CLI row schema.
+priv fn mark_matches(mut p: Page, text: str) {
+    let query = text.trim_view()
+    if query.is_empty() || p.rows.is_empty() { return }
+    p.matches = Vec.with_capacity(p.rows.len())
+    for row in p.rows { p.matches.push(match_positions(row.title, query)) }
+}
+
 priv fn page(s: Session, index: Vec<Candidate>, lib: Library) -> Page needs { Mac } {
     let p = Page { input: s.input.clone(), index: s.index, rows: [], heading: heading(s.input), placeholder: "Search apps and commands…", notice: s.notice.clone() }
     match s.mode {
         .Search => {
             p.building = s.building
             p.count = s.staged.len()
+            if p.count > 0 { p.stack = s.staged.slice(0, std.num.min(p.count, 3)) }
             p.tool = "Actions"
             if s.building {
                 p.heading = if s.editing.is_empty() { "New Workspace" } else { "Editing ${s.editing}" }
@@ -123,10 +151,12 @@ priv fn page(s: Session, index: Vec<Candidate>, lib: Library) -> Page needs { Ma
             let q = s.input.trim_start_view()
             if !s.directory.is_empty() {
                 p.rows = ranked(s.entries, q[s.directory.len()..q.len()], "files", false)
+                mark_matches(mut p, q[s.directory.len()..q.len()])
                 p.empty = if s.unavailable { "Cannot read this folder" } else if !s.pending_term.is_empty() { "Loading folder…" } else if s.entries.is_empty() { "Folder is empty" } else { "No matching names in this folder" }
             } else if file_mode(s.input) {
                 p.file_search = true
                 p.rows = s.files.clone()
+                mark_matches(mut p, q[5..q.len()])
                 for row in mut p.rows {
                     row.alias = alias_for(lib, row.target)
                     row.pinned = lib.pins.contains(row.target)
@@ -136,15 +166,25 @@ priv fn page(s: Session, index: Vec<Candidate>, lib: Library) -> Page needs { Ma
                 p.rows = [result]
             } else {
                 p.rows = search(index, q, s.building)
-                if q.starts_with("@") { p.empty = "No workspaces found. Stage items with Tab, then press ⌘ S." }
+                if q.is_empty() {
+                    // The panel already exposes Files and Shortcuts as controls.
+                    p.rows.retain { r => r.pinned || (r.target != "files" && r.target != "help") }
+                } else {
+                    let skip: u64 = if q.starts_with("@") || q.starts_with(">") { 1 } else if q.starts_with("app ") { 4 } else { 0 }
+                    mark_matches(mut p, q[skip..q.len()])
+                }
+                if q.starts_with("@") {
+                    p.empty = if lib.spaces.is_empty() { "No workspaces yet. Stack with Tab, then save with ⌘ S." } else { "No matching workspaces" }
+                }
             }
             for row in mut p.rows { row.staged = s.staged.contains(row.target) }
-            if p.count > 0 || s.building { p.hint = "${p.count} staged" }
+            if s.building && p.count == 0 { p.hint = "Choose apps, folders or files" }
         }
         .Actions => {
             p.heading = s.subject.title.clone()
             p.placeholder = "Filter actions…"
-            p.rows = filtered(actions(s.subject), s.input)
+            p.rows = filtered(actions(s.subject, s.building), s.input)
+            mark_matches(mut p, s.input)
             p.tool = "Back"
         }
         .Alias => {
@@ -171,6 +211,7 @@ priv fn page(s: Session, index: Vec<Candidate>, lib: Library) -> Page needs { Ma
             p.heading = "Keyboard Shortcuts"
             p.placeholder = "Find a shortcut…"
             p.rows = filtered(help_rows(), s.input)
+            mark_matches(mut p, s.input)
             p.tool = "Back"
         }
         .Shortcut => {

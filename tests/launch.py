@@ -31,21 +31,31 @@ with tempfile.TemporaryDirectory() as tmp:
         return bundle
 
     first, second = receiver('First'), receiver('Second')
+    library = root / 'library.json'
     pipes = {os.open(root / name, os.O_RDWR | os.O_NONBLOCK): name for name in ('First', 'Second')}
     try:
-        run('workspace', 'Launch check', first, second)
-        second.rename(root / 'Away.app')
-        run()
-        assert not json.loads((root / 'library.json').read_text())['recent']
-        assert not select.select(list(pipes), [], [], 0)[0], 'part of an unavailable workspace launched'
-        (root / 'Away.app').rename(second)
-        env['VENA_TEST_LAUNCH'] = 'ready'
-        run()
-        for fd, name in pipes.items():
-            assert select.select([fd], [], [], 6)[0], f'{name} never launched'
-            assert os.read(fd, 128).decode() == f'{name}\n'
-        assert json.loads((root / 'library.json').read_text())['recent'] == ['@Launch check']
+        run('alias', first, 'venafirst')
+        run('alias', second, 'venasecond')
+        for mode in ('stack-', ''):
+            if not mode:
+                run('workspace', 'Launch check', first, second)
+            original = library.read_bytes()
+            second.rename(root / 'Away.app')
+            env['VENA_TEST_LAUNCH'] = mode + 'missing'
+            run()
+            assert library.read_bytes() == original
+            assert not select.select(list(pipes), [], [], 0)[0], 'part of an unavailable set launched'
+            (root / 'Away.app').rename(second)
+            env['VENA_TEST_LAUNCH'] = mode + 'ready'
+            run()
+            for fd, name in pipes.items():
+                assert select.select([fd], [], [], 6)[0], f'{name} never launched'
+                assert os.read(fd, 128).decode() == f'{name}\n'
+            if mode:
+                assert library.read_bytes() == original, 'one-shot launch modified the library'
+            else:
+                assert json.loads(library.read_text())['recent'] == ['@Launch check']
     finally:
         for fd in pipes:
             os.close(fd)
-    print('Launch Services: both workspace apps acknowledged; unavailable member and history checked')
+    print('Launch Services: one-shot Stack and saved workspace acknowledged; preflight and history verified')

@@ -66,6 +66,12 @@ test "an exact filename beats a newer backup without dropping Spotlight's accent
     assert rows[0].title == "cafe.pdf" && rows[2].title == "café.pdf"
 }
 
+test "a second file search keeps the scope, including leading spaces and supplementary folder characters" {
+    assert stack_selection_start(Session { input: "   file Budget" }) == 8
+    assert stack_selection_start(Session { input: "  ~/𝄞é/demo", directory: "~/𝄞é/" }) == 8
+    assert stack_selection_start(Session { input: "Budget" }) == 0
+}
+
 test "exiting file search while composing preserves the workspace draft" {
     provide { Mac } {
         let s = Session { input: "file ", building: true, editing: "Morning", staged: ["/notes"] }
