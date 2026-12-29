@@ -10,7 +10,7 @@ A keyboard launcher for Apple silicon Macs. Stack apps, files and folders as you
 
 **Early access · Apple silicon · macOS 15 or later**
 
-[Download Vena 0.4.0](https://github.com/francarraras/vena/releases/download/v0.4.0/Vena-0.4.0-macos-arm64.zip) · [SHA-256](https://github.com/francarraras/vena/releases/download/v0.4.0/Vena-0.4.0-macos-arm64.zip.sha256)
+[Download Vena 0.4.0](https://github.com/francarraras/vena/releases/download/v0.4.0/Vena-0.4.0-macos-arm64.zip) · [SHA-256](https://github.com/francarraras/vena/releases/download/v0.4.0/Vena-0.4.0-macos-arm64.zip.sha256) · [What's new](CHANGELOG.md)
 
 If your **V** menu offers **Check for Updates…**, use it to update in place. Otherwise, unzip the download, quit any running copy of Vena, then drag **Vena.app** into **Applications** and open it. Look for the **V** in the menu bar, not the Dock.
 
@@ -87,19 +87,23 @@ The first `make` downloads the pinned Sparkle SDK and checks its SHA-256 digest.
 
 ## Contribute
 
+[Report a bug](https://github.com/francarraras/vena/issues/new?template=bug.yml) · [Suggest a feature](https://github.com/francarraras/vena/issues/new?template=feature.yml)
+
+Keep each pull request focused on one change. Describe the result, link the issue if there is one, and include a failing example where practical. Remove personal paths and names from reports and screenshots.
+
 - `make check`: native Blood tests, check/lint, bundle verification and isolated CLI tests.
 - `make ui-check`: in a logged-in desktop session with Spotlight available. Briefly shows a real test panel with a disposable profile, exercises two temporary background apps through Launch Services, and reports first presentation, recall and edit latency. These are app timings through AppKit drawing, not screen refresh times.
 - `make bench`: ranks 2,048 synthetic candidates in memory and times fresh CLI processes with warm filesystem caches. `tests/bench.py` also accepts two executable paths for alternating comparisons.
 - `make dist`: checks the app and creates an arm64 development ZIP and SHA-256 file under `target/`. No upload.
 - `/usr/bin/python3 tests/update_fixture.py` after `make check`: open the printed test app and use its update button. The local server offers a signed upgrade, a current version, a modified feed, a mismatched app identifier and a corrupt archive. Only the disposable copy should update. Quit it before stopping the server.
 
-`src/` contains Blood ranking, calculator, workspace storage and UI state; `native/` bridges the panel, hotkey, Spotlight, filesystem and Launch Services. For a bug report include macOS, `blood --version`, the smallest reproducing query and expected result. Replace personal paths and names first. Changes should include a failing case where practical.
+`src/` contains Blood ranking, calculator, workspace storage and UI state. `native/` bridges the panel, hotkey, Spotlight, filesystem and Launch Services. `tests/` exercises the CLI and native launcher. `demo/` contains the film and its editable Bloodshot scene.
 
 ### Preparing an update
 
 On the signing Mac, keep Sparkle’s `org.blood-lab.vena` signing key in the login Keychain and back it up securely. Only its public key belongs in the app. Losing the private key means existing installs can’t accept new updates.
 
-1. Increase `CFBundleVersion` in `Info.plist` for each release. Use a new `CFBundleShortVersionString` and match `package.blood` to it.
+1. Increase `CFBundleVersion` in `Info.plist` for each release. Use a new `CFBundleShortVersionString` and match `package.blood` to it. Update the download links and [changelog](CHANGELOG.md).
 2. Run `make update-package` and `make ui-check`. The first command prepares the ZIP, checksum and signed `target/appcast.xml` locally. Nothing is uploaded. Sparkle signatures don’t replace Apple Developer ID signing or notarization.
 3. For an approved release, attach the exact ZIP and checksum to the GitHub release tagged `v<version>`. Verify the download before copying `target/appcast.xml` to `appcast.xml` on `main`. Don’t edit the signed XML or repackage the ZIP. Check from a previous build after the feed is live.
 

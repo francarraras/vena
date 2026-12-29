@@ -1,0 +1,22 @@
+name: Suggest a feature
+description: Describe a task Vena could make easier.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe one task and where you get stuck. Use sample names and paths; this report is public.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: How should Vena help?
+      description: Give an example of what you would type or press and what should happen next.
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: How do you do it today?
