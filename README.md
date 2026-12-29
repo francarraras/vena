@@ -25,6 +25,10 @@ In file search or a folder, **Tab** selects just the filename. Type the next nam
 
 Open Vena with **⌥ Space** or the V in the menu bar. The menu shows the active shortcut. If the saved shortcut is taken, Vena tries **⌥ Space**, **⌃ ⌥ Space**, then **⌃ ⌥ V** without replacing your preference. If all are taken, the menu still works. To quit, use **⌘ Q** or the menu.
 
+### Choose a look
+
+With Vena open, press **⌘ 1** for Orbit’s violet horizon, **⌘ 2** for Accelerate’s cut corners and light trails, or **⌘ 3** for Eclipse’s quieter, flat panel. Your search, selection and stack stay in place. You can also choose **Settings → Appearance**. Vena remembers the choice in macOS preferences, outside `library.json`. With `VENA_HOME` set, it lasts only for that session.
+
 ### Change the shortcut
 
 Click the gear, press **⌘ ,** in Vena, or choose **Settings…** from the menu bar. Select **Command + Space** to use either Command key with the space bar. The active shortcut updates immediately. **Done** returns to your search and stack.

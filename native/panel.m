@@ -1,13 +1,14 @@
 #import "panel.h"
 #import "controls.h"
-#import "mark.h"
+#import "appearance.h"
 #import "settings.h"
 #import "shortcut.h"
 #import "updates.h"
 #import <Carbon/Carbon.h>
 #import <QuartzCore/QuartzCore.h>
 
-static const CGFloat width = 656, top = 94, rowHeight = 44, footer = 52, stackHeight = 50;
+static const CGFloat width = 656, top = VenaHeaderHeight + 34, rowHeight = 44, stackHeight = 50;
+static const CGFloat footer = VenaFooterHeight + 8;
 static const NSInteger maxRows = 8;
 static NSPanel *panel;
 static NSStatusItem *status;
@@ -22,7 +23,6 @@ static NSMutableArray *events;
 static BOOL showing;
 static NSButton *gear;
 static VenaSettings *settings;
-static NSString *shortcutLabel;
 static NSCache<NSString *, NSImage *> *appIcons;
 static BOOL rendering;
 
@@ -37,57 +37,39 @@ static NSTextField *label(NSRect frame, CGFloat size, NSFontWeight weight, unsig
 }
 
 static void updateMenuShortcut(void) {
-    shortcutLabel = shortcutTitle(currentKey());
-    [status.menu itemAtIndex:0].title = [@"Show Vena      " stringByAppendingString:shortcutLabel];
+    NSString *shortcut = shortcutTitle(currentKey());
+    [status.menu itemAtIndex:0].title = [@"Show Vena      " stringByAppendingString:shortcut];
+    guide.toolTip = [@"Show Vena: " stringByAppendingString:shortcut];
 }
 
-@interface VenaBackdrop : NSView @end
-@implementation VenaBackdrop
-- (BOOL)isFlipped { return YES; }
-- (void)drawRect:(NSRect)dirty {
-    NSRect b = self.bounds;
-    NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, .5, .5) xRadius:17 yRadius:17];
-    [ink(0x161617, 1) setFill]; [shape fill];
-    [NSGraphicsContext saveGraphicsState];
-    [shape addClip];
-    [ink(0x1b1b1d, 1) setFill]; NSRectFill(NSMakeRect(0, 0, width, 62));
-    [ink(0x353537, 1) setFill];
-    NSRectFill(NSMakeRect(0, 62, width, .5));
-    NSRectFill(NSMakeRect(0, NSHeight(b) - 45, width, .5));
-    [NSGraphicsContext restoreGraphicsState];
-    [ink(0xffffff, .18) setStroke]; [shape stroke];
+static VenaLook look;
+static NSUserDefaults *preferences;
+static NSString *const lookKey = @"VenaAppearance";
 
-    // Two staggered banks of dots, a pocket-size rendering of the folded V.
-    NSBezierPath *dots = [NSBezierPath bezierPath];
-    for (int row = 0; row < 10; row++) {
-        int left = row / 2, right = 10 - (row + 1) / 2;
-        for (int x = 0; x < 13; x++) {
-            if ((row && x >= left && x < left + 3) || (x >= right && x < right + 3)) {
-                [dots appendBezierPathWithOvalInRect:NSMakeRect(19 + x * 2.5, 19 + row * 2.5, 2, 2)];
-            }
-        }
-    }
-    [[[NSGradient alloc] initWithStartingColor:ink(0xff5264, 1) endingColor:ink(0xffac77, 1)] drawInBezierPath:dots angle:-32];
-}
-@end
+VenaLook launcherLook(void) { return look; }
 
-@interface VenaSelection : NSTableRowView @end
-@implementation VenaSelection
-- (void)drawSelectionInRect:(NSRect)dirty {
-    NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0, 1) xRadius:9 yRadius:9];
-    [ink(0x2c2b2e, 1) setFill]; [shape fill];
-    [ink(0xff896f, 1) setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(0, 12, 3, NSHeight(self.bounds) - 24) xRadius:1.5 yRadius:1.5] fill];
+void setLauncherLook(VenaLook choice) {
+    if (look == choice) return;
+    look = choice;
+    [preferences setInteger:choice forKey:lookKey];
+    // Redraw in place. Rebuilding the panel would lose the field editor, its
+    // selection, and the scroll position in the current results.
+    panel.contentView.needsDisplay = YES;
+    if (table.selectedRow >= 0) [table rowViewAtRow:table.selectedRow makeIfNecessary:NO].needsDisplay = YES;
+    for (NSView *v in panel.contentView.subviews) if ([v isKindOfClass:VenaKeyButton.class]) v.needsDisplay = YES;
+    for (NSView *v in stackBar.subviews) v.needsDisplay = YES;
+    stackBar.needsDisplay = YES;
+    [panel displayIfNeeded];
+    [panel invalidateShadow];
 }
-@end
 
 // Blood sends Unicode scalar positions. AppKit ranges count UTF-16 code units;
 // color the complete composed character, even for marks and surrogate pairs.
 static NSAttributedString *markedTitle(NSString *title, NSArray<NSNumber *> *positions, NSFont *font) {
     NSMutableAttributedString *styled = [[NSMutableAttributedString alloc] initWithString:title attributes:@{
-        NSFontAttributeName:font, NSForegroundColorAttributeName:ink(0xf4f3f2, 1)
+        NSFontAttributeName:font, NSForegroundColorAttributeName:ink(VenaPaper, 1)
     }];
-    NSDictionary *mark = @{NSForegroundColorAttributeName:ink(0xff9b81, 1),
+    NSDictionary *mark = @{NSForegroundColorAttributeName:ink(VenaAccent, 1),
                             NSFontAttributeName:[NSFont systemFontOfSize:font.pointSize weight:NSFontWeightSemibold]};
     NSUInteger character = 0, next = 0;
     for (NSUInteger i = 0; i < title.length && next < positions.count; character++) {
@@ -113,9 +95,9 @@ static NSAttributedString *markedTitle(NSString *title, NSArray<NSNumber *> *pos
         _icon.wantsLayer = YES;
         _icon.layer.cornerRadius = 7;
         _flag = [[NSImageView alloc] initWithFrame:NSZeroRect];
-        _name = label(NSZeroRect, 15, NSFontWeightMedium, 0xf4f3f2);
-        _alias = label(NSZeroRect, 12, NSFontWeightMedium, 0xffa58f);
-        _detail = label(NSZeroRect, 12.5, NSFontWeightRegular, 0xaaa9ae);
+        _name = label(NSZeroRect, 15, NSFontWeightMedium, VenaPaper);
+        _alias = label(NSZeroRect, 12, NSFontWeightMedium, VenaAccent);
+        _detail = label(NSZeroRect, 12.5, NSFontWeightRegular, VenaTone);
         _detail.alignment = NSTextAlignmentRight;
         for (NSView *v in @[_icon, _flag, _name, _alias, _detail]) [self addSubview:v];
     }
@@ -128,7 +110,7 @@ static NSAttributedString *markedTitle(NSString *title, NSArray<NSNumber *> *pos
     NSString *kind = item[@"kind"], *symbol = item[@"symbol"], *note = item[@"note"];
     BOOL staged = [item[@"staged"] boolValue], pinned = [item[@"pinned"] boolValue];
     if (symbol.length) {
-        unsigned color = [kind isEqual:@"workspace"] ? 0xff9c84 : [kind isEqual:@"calculator"] ? 0x87e2c1 : [kind isEqual:@"setting"] ? 0xaac8eb : 0xd6d4d6;
+        unsigned color = [kind isEqual:@"workspace"] ? VenaAccent : [kind isEqual:@"calculator"] ? 0x94e1cf : [kind isEqual:@"setting"] ? 0xb1c8ff : VenaWash;
         NSImage *image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil] ?: [NSImage imageWithSystemSymbolName:@"command" accessibilityDescription:nil];
         _icon.image = [image imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightMedium]];
         _icon.imageScaling = NSImageScaleNone;
@@ -152,7 +134,7 @@ static NSAttributedString *markedTitle(NSString *title, NSArray<NSNumber *> *pos
     }
     BOOL answer = [kind isEqual:@"calculator"];
     _name.font = answer ? [NSFont monospacedDigitSystemFontOfSize:18 weight:NSFontWeightMedium] : [NSFont systemFontOfSize:15 weight:NSFontWeightMedium];
-    _name.textColor = ink(0xf4f3f2, 1);
+    _name.textColor = ink(VenaPaper, 1);
     if (marks.count) _name.attributedStringValue = markedTitle(item[@"title"], marks, _name.font);
     else _name.stringValue = item[@"title"];
     _alias.stringValue = item[@"alias"];
@@ -161,7 +143,7 @@ static NSAttributedString *markedTitle(NSString *title, NSArray<NSNumber *> *pos
     _flag.hidden = !staged && !pinned;
     if (!_flag.hidden) {
         _flag.image = [NSImage imageWithSystemSymbolName:staged ? @"checkmark.circle.fill" : @"pin.fill" accessibilityDescription:staged ? @"Staged" : @"Pinned"];
-        _flag.contentTintColor = ink(staged ? 0x86dfbb : 0xff9c87, 1);
+        _flag.contentTintColor = ink(staged ? 0x94e1cf : VenaAccent, 1);
     }
     CGFloat w = MIN(180, _detail.fittingSize.width + 4), end = NSWidth(self.bounds) - 15 - w;
     _detail.frame = NSMakeRect(end, 14, w, 18);
@@ -201,14 +183,14 @@ static void footerContent(void) {
     secondary.hidden = root && (!item || [kind isEqual:@"calculator"]);
     stage.hidden = !root || !local || building;
     [primary label:verb key:@"↩" accent:!stackBar];
-    [secondary label:root ? @"Actions" : @"Back" key:root ? @"⌘ K" : @"esc" accent:NO];
-    [stage label:stacked ? @"Unstack" : @"Stack" key:@"tab" accent:NO];
-    CGFloat y = NSHeight(panel.contentView.bounds) - 37;
+    [secondary label:root ? @"Actions" : @"Back" key:root ? @"⌘ K" : @"Esc" accent:NO];
+    [stage label:stacked ? @"Unstack" : @"Stack" key:@"Tab" accent:NO];
+    CGFloat y = NSHeight(panel.contentView.bounds) - (VenaFooterHeight + 30) / 2;
     CGFloat right = [primary placeBefore:width - 14 at:y];
     right = [secondary placeBefore:right at:y];
     right = [stage placeBefore:right at:y];
     position.stringValue = rows.count > 1 ? [NSString stringWithFormat:@"%02ld / %02lu", (long)i + 1, (unsigned long)rows.count] : @"";
-    hint.textColor = ink(message.length ? 0xffaa90 : 0xbab8bd, 1);
+    hint.textColor = ink(message.length ? VenaWash : VenaTone, 1);
     if (!message.length) message = page[@"hint"];
     if (!message.length && root && field.stringValue.length && local) message = [item[@"target"] stringByAbbreviatingWithTildeInPath];
     if (!message.length && root && !item && ![page[@"file_search"] boolValue]) message = @"Try ⌘ F to search files";
@@ -217,10 +199,7 @@ static void footerContent(void) {
     hint.stringValue = message ?: @"";
     hint.toolTip = message;
     guide.hidden = message.length > 0 || !root;
-    if (!guide.hidden) {
-        [guide label:[NSString stringWithFormat:@"%@   ·   Shortcuts", shortcutLabel] key:@"?" accent:NO];
-        [guide setFrameOrigin:NSMakePoint(14, y)];
-    }
+    if (!guide.hidden) [guide setFrameOrigin:NSMakePoint(14, y)];
 }
 
 @interface VenaPanel : NSPanel @end
@@ -230,6 +209,11 @@ static void footerContent(void) {
     if (e.type == NSEventTypeKeyDown && ![(NSTextView *)field.currentEditor hasMarkedText]) {
         BOOL cmd = (e.modifierFlags & NSEventModifierFlagCommand) != 0;
         NSString *ch = e.charactersIgnoringModifiers.lowercaseString, *op = nil;
+        if (cmd && !(e.modifierFlags & (NSEventModifierFlagShift | NSEventModifierFlagOption | NSEventModifierFlagControl))) {
+            if (e.keyCode == kVK_ANSI_1) { setLauncherLook(VenaOrbit); return; }
+            if (e.keyCode == kVK_ANSI_2) { setLauncherLook(VenaAccelerate); return; }
+            if (e.keyCode == kVK_ANSI_3) { setLauncherLook(VenaEclipse); return; }
+        }
         if (e.keyCode == kVK_UpArrow || e.keyCode == kVK_DownArrow) {
             choose(table.selectedRow + (e.keyCode == kVK_UpArrow ? -1 : 1)); return;
         }
@@ -318,6 +302,11 @@ static void hideIfIdle(void) {
 @end
 
 static void createPanel(void) {
+    // Appearance is a local UI preference, not library data. An isolated
+    // VENA_HOME (including UI tests) must neither read nor change the real one.
+    if (!getenv("VENA_HOME")) preferences = NSUserDefaults.standardUserDefaults;
+    NSInteger saved = [preferences integerForKey:lookKey];
+    look = saved >= VenaOrbit && saved <= VenaEclipse ? saved : VenaOrbit;
     NSRect frame = NSMakeRect(0, 0, width, top + maxRows * rowHeight + footer);
     panel = [[VenaPanel alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
     panel.title = @"Vena"; panel.delegate = host;
@@ -331,24 +320,24 @@ static void createPanel(void) {
     appIcons = [NSCache new];
     appIcons.countLimit = 128;
     panel.contentView = view;
-    field = [[NSTextField alloc] initWithFrame:NSMakeRect(61, 17, width - 210, 30)];
+    field = [[NSTextField alloc] initWithFrame:NSMakeRect(61, 20, width - 210, 30)];
     field.delegate = host; field.bordered = NO; field.drawsBackground = NO;
     field.focusRingType = NSFocusRingTypeNone; field.usesSingleLineMode = YES;
     field.font = [NSFont systemFontOfSize:20 weight:NSFontWeightRegular];
-    field.textColor = ink(0xfffcff, 1); field.accessibilityLabel = @"Search Vena";
+    field.textColor = ink(VenaPaper, 1); field.accessibilityLabel = @"Search Vena";
     field.automaticTextCompletionEnabled = NO;
     [view addSubview:field];
     files = [VenaKeyButton on:view target:host action:@selector(button:)];
     gear = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"gearshape" accessibilityDescription:@"Vena Settings"] target:host action:@selector(button:)];
-    gear.frame = NSMakeRect(width - 44, 16, 30, 30);
+    gear.frame = NSMakeRect(width - 44, 18, 30, 30);
     gear.bordered = NO;
     gear.refusesFirstResponder = YES;
-    gear.contentTintColor = ink(0xc7c6c5, 1);
+    gear.contentTintColor = ink(0xd1c9df, 1);
     gear.toolTip = @"Vena Settings (⌘,)";
     gear.accessibilityLabel = @"Vena Settings";
     [view addSubview:gear];
-    heading = label(NSMakeRect(20, 71, width - 130, 18), 12, NSFontWeightMedium, 0xb5b2b6);
-    position = label(NSMakeRect(width - 106, 71, 86, 18), 11, NSFontWeightRegular, 0xa9a6ac);
+    heading = label(NSMakeRect(20, top - 24, width - 130, 18), 12, NSFontWeightMedium, VenaTone);
+    position = label(NSMakeRect(width - 106, top - 24, 86, 18), 11, NSFontWeightRegular, 0xaba0c0);
     position.font = [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];
     position.alignment = NSTextAlignmentRight;
     [view addSubview:heading]; [view addSubview:position];
@@ -366,13 +355,14 @@ static void createPanel(void) {
     table.delegate = host; table.dataSource = host;
     scroll.documentView = table;
     [view addSubview:scroll];
-    empty = label(NSMakeRect(24, top + 21, width - 48, 24), 15, NSFontWeightRegular, 0xd4cfd8);
+    empty = label(NSMakeRect(24, top + 21, width - 48, 24), 15, NSFontWeightRegular, VenaPaper);
     empty.alignment = NSTextAlignmentCenter;
     [view addSubview:empty];
-    hint = label(NSZeroRect, 12.5, NSFontWeightRegular, 0xbbb6c1);
+    hint = label(NSZeroRect, 12.5, NSFontWeightRegular, VenaTone);
     hint.lineBreakMode = NSLineBreakByTruncatingMiddle;
     [view addSubview:hint];
     guide = [VenaKeyButton on:view target:host action:@selector(button:)];
+    [guide label:@"Shortcuts" key:@"?" accent:NO];
     primary = [VenaKeyButton on:view target:host action:@selector(button:)];
     secondary = [VenaKeyButton on:view target:host action:@selector(button:)];
     stage = [VenaKeyButton on:view target:host action:@selector(button:)];
@@ -406,7 +396,7 @@ void vena_present(const uint8_t *p, size_t n) {
         page = model;
         rows = page[@"rows"];
         BOOL compact = rows.count <= 1 && [page[@"heading"] isEqual:@"Results"];
-        CGFloat listTop = compact ? 70 : top;
+        CGFloat listTop = compact ? VenaHeaderHeight + 8 : top;
         CGFloat listHeight = rows.count ? MIN((NSInteger)rows.count, maxRows) * rowHeight : 60;
         BOOL hasStack = [page[@"stack"] count] > 0;
         CGFloat h = listTop + listHeight + footer + (hasStack ? stackHeight : 0);
@@ -424,7 +414,7 @@ void vena_present(const uint8_t *p, size_t n) {
         }
         scroll.frame = NSMakeRect(10, listTop, width - 20, listHeight);
         if (hasStack) {
-            NSRect band = NSMakeRect(1, h - 45 - stackHeight, width - 2, stackHeight);
+            NSRect band = NSMakeRect(1, h - VenaFooterHeight - stackHeight, width - 2, stackHeight);
             if (!stackBar) {
                 stackBar = [[VenaStackBar alloc] initWithFrame:band];
                 [panel.contentView addSubview:stackBar];
@@ -439,16 +429,16 @@ void vena_present(const uint8_t *p, size_t n) {
         BOOL modeChanged = ![field.placeholderAttributedString.string isEqual:page[@"placeholder"]];
         if (modeChanged) {
             [field abortEditing];
-            field.placeholderAttributedString = [[NSAttributedString alloc] initWithString:page[@"placeholder"] attributes:@{NSForegroundColorAttributeName:ink(0xb0abb6, 1), NSFontAttributeName:field.font}];
+            field.placeholderAttributedString = [[NSAttributedString alloc] initWithString:page[@"placeholder"] attributes:@{NSForegroundColorAttributeName:ink(VenaTone, 1), NSFontAttributeName:field.font}];
         }
         BOOL changed = modeChanged || ![field.stringValue isEqual:page[@"input"]];
         if (changed) field.stringValue = page[@"input"];
         files.hidden = ![page[@"tool"] isEqual:@"Actions"];
         if (!files.hidden) {
             BOOL inFiles = [page[@"file_search"] boolValue];
-            [files label:inFiles ? @"Exit" : @"Files" key:inFiles ? @"esc" : @"⌘ F" accent:NO];
+            [files label:inFiles ? @"Exit" : @"Files" key:inFiles ? @"Esc" : @"⌘ F" accent:NO];
             files.toolTip = inFiles ? @"Exit file search" : @"Search files with Spotlight";
-            [files placeBefore:NSMinX(gear.frame) - 4 at:16];
+            [files placeBefore:NSMinX(gear.frame) - 4 at:18];
         }
         empty.hidden = rows.count > 0;
         if (!empty.hidden) {
@@ -467,8 +457,8 @@ void vena_present(const uint8_t *p, size_t n) {
         }
         NSTextView *editor = (NSTextView *)field.currentEditor;
         if (changed) {
-            editor.insertionPointColor = ink(0xff8a74, 1);
-            editor.selectedTextAttributes = @{NSBackgroundColorAttributeName:ink(0x744439, 1), NSForegroundColorAttributeName:NSColor.whiteColor};
+            editor.insertionPointColor = ink(VenaAccent, 1);
+            editor.selectedTextAttributes = @{NSBackgroundColorAttributeName:ink(0x614099, 1), NSForegroundColorAttributeName:NSColor.whiteColor};
             editor.selectedRange = NSMakeRange(field.stringValue.length, 0);
         }
         if (page[@"select_from"]) {

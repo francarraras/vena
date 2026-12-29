@@ -45,13 +45,33 @@ static void input(NSString *query) {
     check(editor != nil, @"query field lost focus");
     [editor insertText:query replacementRange:NSMakeRange(0, editor.string.length)];
 }
-static void capture(NSString *name) {
-    if (!captureDir.length) return;
-    NSView *view = panel.contentView;
+static NSBitmapImageRep *snapshot(NSWindow *window, NSString *name) {
+    NSView *view = window == panel ? window.contentView : window.contentView.superview;
     NSBitmapImageRep *rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
     [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
-    NSString *path = [captureDir stringByAppendingPathComponent:[name stringByAppendingPathExtension:@"png"]];
-    check([[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES], @"write UI capture");
+    if (name && captureDir.length) {
+        NSString *path = [captureDir stringByAppendingPathComponent:[name stringByAppendingPathExtension:@"png"]];
+        check([[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES], @"write UI capture");
+    }
+    return rep;
+}
+static void capture(NSString *name) {
+    if (captureDir.length) snapshot(panel, name);
+}
+
+// Sample the rendered panel, allowing a blinking caret or a late icon to change.
+static BOOL sameAppearance(NSBitmapImageRep *a, NSBitmapImageRep *b) {
+    NSInteger w = a.pixelsWide, h = a.pixelsHigh, samples = a.samplesPerPixel;
+    if (w != b.pixelsWide || h != b.pixelsHigh || samples != b.samplesPerPixel) return NO;
+    const NSInteger grid = 64;
+    NSInteger changed = 0;
+    NSUInteger p[5], q[5];
+    for (NSInteger y = 0; y < grid; y++) for (NSInteger x = 0; x < grid; x++) {
+        [a getPixel:p atX:x * w / grid y:y * h / grid];
+        [b getPixel:q atX:x * w / grid y:y * h / grid];
+        if (memcmp(p, q, samples * sizeof(*p)) && ++changed > grid * grid / 100) return NO;
+    }
+    return YES;
 }
 static BOOL firstIs(NSString *title) { return [rows.firstObject[@"title"] isEqual:title]; }
 static void typeNext(NSString *query) {
@@ -68,6 +88,44 @@ static NSButton *stackButton(NSString *title) {
     return nil;
 }
 
+static void appearanceKey(unsigned short code, NSString *digit) {
+    NSPanel *original = panel;
+    // A nonactivating panel can host the field editor without owning the
+    // desktop's key window. Neither kind of focus should change on a redraw.
+    BOOL wasKey = panel.isKeyWindow;
+    NSText *editor = field.currentEditor;
+    check(editor && panel.firstResponder == editor, @"search owns keyboard focus before switching");
+    NSString *query = field.stringValue;
+    NSRange selection = editor.selectedRange;
+    NSInteger row = table.selectedRow;
+    NSString *result = rows[row][@"title"];
+    NSArray *stack = page[@"stack"];
+    key(code, digit, NSEventModifierFlagCommand);
+    [panel displayIfNeeded];
+    check(!events.count && panel == original && panel.visible && panel.isKeyWindow == wasKey,
+          @"appearance shortcut keeps the same visible panel and key state without a controller event");
+    check(field.currentEditor == editor && panel.firstResponder == editor &&
+          [field.stringValue isEqual:query] && NSEqualRanges(selection, editor.selectedRange),
+          @"appearance shortcut keeps the live search, field editor and selection");
+    check(table.selectedRow == row, @"appearance keeps the selected row");
+    VenaCell *cell = [table viewAtColumn:0 row:row makeIfNecessary:NO];
+    check([cell.name.stringValue isEqual:result], @"appearance keeps the selected result on screen");
+    if (stack.count) check([stack isEqual:page[@"stack"]] && stackBar.window == panel &&
+                           !stackBar.hiddenOrHasHiddenAncestor && stackButton(@"TextEdit"), @"appearance keeps staged items");
+}
+
+static void captureAppearances(NSString *name) {
+    NSBitmapImageRep *orbit = snapshot(panel, name);
+    appearanceKey(kVK_ANSI_2, @"2");
+    NSBitmapImageRep *accelerate = snapshot(panel, [name stringByAppendingString:@"-accelerate"]);
+    appearanceKey(kVK_ANSI_3, @"3");
+    NSBitmapImageRep *eclipse = snapshot(panel, [name stringByAppendingString:@"-eclipse"]);
+    check(!sameAppearance(orbit, accelerate) && !sameAppearance(orbit, eclipse) && !sameAppearance(accelerate, eclipse),
+          [@"three visually distinct appearances on " stringByAppendingString:name]);
+    appearanceKey(kVK_ANSI_1, @"1");
+    check(sameAppearance(orbit, snapshot(panel, nil)), @"Command-1 restores Orbit");
+}
+
 static NSView *findSetting(NSView *view, NSString *identifier) {
     if ([view.identifier isEqual:identifier]) return view;
     for (NSView *child in view.subviews) {
@@ -82,6 +140,15 @@ static NSControl *setting(NSString *identifier) {
     check(settings.visible && !panel.visible && [view isKindOfClass:NSControl.class] && !view.hiddenOrHasHiddenAncestor,
           [@"expected visible setting: " stringByAppendingString:identifier]);
     return (NSControl *)view;
+}
+
+static NSSegmentedControl *appearancePicker(NSInteger selected) {
+    NSSegmentedControl *picker = (NSSegmentedControl *)setting(@"appearance");
+    check([picker isKindOfClass:NSSegmentedControl.class] && picker.enabled && picker.segmentCount == 3 &&
+          [[picker labelForSegment:0] isEqual:@"Orbit"] && [[picker labelForSegment:1] isEqual:@"Accelerate"] &&
+          [[picker labelForSegment:2] isEqual:@"Eclipse"] && picker.selectedSegment == selected,
+          @"Settings shows the current appearance and its alternatives in shortcut order");
+    return picker;
 }
 
 static void recordKey(NSEvent *event) {
@@ -131,9 +198,13 @@ static NSEvent *unusedChord(void) {
     return nil;
 }
 
-static void checkBinding(NSString *expected, UInt32 code, UInt32 modifiers) {
+static NSData *libraryData(void) {
     NSString *root = NSProcessInfo.processInfo.environment[@"VENA_HOME"];
-    NSData *data = [NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:@"library.json"]];
+    return [NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:@"library.json"]];
+}
+
+static void checkBinding(NSString *expected, UInt32 code, UInt32 modifiers) {
+    NSData *data = libraryData();
     NSDictionary *library = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
     check([currentKey() isEqual:expected] && [setting(@"active").stringValue isEqual:shortcutName(expected)] &&
           [library[@"shortcut"] isEqual:expected], @"active and saved shortcut agree with the selection");
@@ -170,9 +241,12 @@ static BOOL driveSettings(void) {
     static int directory;
     static CGFloat topEdge;
     static BOOL commandAvailable;
+    static NSBitmapImageRep *accelerate;
     switch (phase++) {
         case 0: key(kVK_ANSI_Comma, @",", NSEventModifierFlagCommand); break;
         case 1: {
+            appearancePicker(0);
+            if (captureDir.length) snapshot(settings, @"settings");
             NSString *before = currentKey();
             topEdge = NSMaxY(settings.frame);
             recordKey(testKeyEvent(settings, kVK_ANSI_B, @"b", 0));
@@ -185,6 +259,10 @@ static BOOL driveSettings(void) {
         }
         case 2:
             checkReturnToSearch();
+            appearanceKey(kVK_ANSI_2, @"2");
+            accelerate = snapshot(panel, nil);
+            appearanceKey(kVK_ANSI_3, @"3");
+            check(!sameAppearance(accelerate, snapshot(panel, nil)), @"Eclipse replaces Accelerate before Settings opens");
             check(gear.window == panel && !gear.hiddenOrHasHiddenAncestor && gear.enabled, @"accessible settings button");
             [gear performClick:nil]; break;
         case 3:
@@ -231,12 +309,26 @@ static BOOL driveSettings(void) {
         case 11:
             checkBinding(recordedShortcut(first), first.keyCode, customMods);
             recordCommandSpace(NX_DEVICERCMDKEYMASK); break;
-        case 12:
+        case 12: {
             checkCommand(commandAvailable, first);
             fprintf(stderr, "Settings: both Command keys, rollback, conflicts (macOS: %s), ⌘ Space %s\n",
                     systemKey ? "tested" : "not configured", commandAvailable ? "active" : "already in use");
+            NSSegmentedControl *picker = appearancePicker(2);
+            NSDictionary *defaults = NSUserDefaults.standardUserDefaults.dictionaryRepresentation;
+            NSData *library = libraryData();
+            picker.selectedSegment = 1;
+            check([picker sendAction:picker.action to:picker.target] && !events.count && settings.visible,
+                  @"select Accelerate without closing Settings or sending a controller event");
+            check([defaults isEqual:NSUserDefaults.standardUserDefaults.dictionaryRepresentation] && [library isEqual:libraryData()],
+                  @"isolated appearance changes leave defaults and the library untouched");
             [setting(@"done") performClick:nil]; break;
-        default: checkReturnToSearch(); return NO;
+        }
+        default:
+            checkReturnToSearch();
+            check(sameAppearance(accelerate, snapshot(panel, nil)), @"Done shows the same Accelerate as Command-2");
+            accelerate = nil;
+            appearanceKey(kVK_ANSI_1, @"1");
+            return NO;
     }
     return YES;
 }
@@ -404,6 +496,8 @@ static void drive(void) {
             escapeKey(); break;
         case 47:
             check(!guide.hidden && !field.stringValue.length, @"escape from a path returns to suggestions");
+            // The app icons are loaded, and the shortcut recorder hasn't changed the binding yet.
+            captureAppearances(@"home");
             [guide performClick:nil]; break;
         case 48:
             check([heading.stringValue isEqual:@"Keyboard Shortcuts"], @"open shortcuts with button"); escapeKey(); break;
@@ -443,10 +537,13 @@ static void drive(void) {
         case 60:
             check(firstIs(@"Downloads"), @"typing replaced the selected query");
             stageKey(); break;
-        case 61: typeNext(@"trml"); break;
+        case 61:
+            appearanceKey(kVK_ANSI_3, @"3");
+            appearanceKey(kVK_ANSI_1, @"1");
+            typeNext(@"trml"); break;
         case 62:
             check(firstIs(@"Terminal") && ![rows.firstObject[@"staged"] boolValue], @"only prior selections are stacked");
-            capture(@"stack"); stageKey(); break;
+            captureAppearances(@"stack"); stageKey(); break;
         case 63: typeNext(@"Calculator"); break;
         case 64: stageKey(); break;
         case 65: {
@@ -464,11 +561,15 @@ static void drive(void) {
         case 69: key(kVK_Delete, @"\177", 0); break;
         case 70:
             check([page[@"count"] intValue] == 2 && [page[@"stack"][1] hasSuffix:@"/Terminal.app"], @"Backspace undoes last pick");
-            capture(@"stack-home"); escapeKey(); break;
+            capture(@"stack-home");
+            key(kVK_DownArrow, @"\uf701", 0);
+            check(table.selectedRow > 0, @"choose a suggestion below the first");
+            appearanceKey(kVK_ANSI_2, @"2");
+            appearanceKey(kVK_ANSI_1, @"1");
+            escapeKey(); break;
         case 71:
             check(!stackBar && ![page[@"count"] intValue] && field.currentEditor, @"Escape discards the stack without losing focus");
-            // Capture this real home frame after the system icon service has populated the images.
-            capture(@"home"); input(@">new workspace"); break;
+            input(@">new workspace"); break;
         case 72:
             check(firstIs(@"New Workspace"), @"find the workspace builder"); enterKey(); break;
         case 73: input(@"txed"); break;
