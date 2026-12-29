@@ -2,8 +2,8 @@
 #import <AppKit/AppKit.h>
 
 BOOL beginPanel(NSString *shortcut);
-BOOL bindKey(NSString *key);
-NSString *currentKey(void);
+NSScreen *launcherScreen(void);
+void enqueuePreference(NSString *value);
 void dismissPanel(void);
 void enqueue(NSString *name);
 void enqueueRemoval(NSUInteger index);

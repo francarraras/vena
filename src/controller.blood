@@ -43,17 +43,31 @@ priv fn query(mut s: Session, move text: str) needs { Mac } {
     }
 }
 
-priv fn save_shortcut(mut store: Store, key: str) needs { Mac } fails { Problem } {
-    let previous = request("shortcut", "")
-    if Mac.run("bind", key) == 0 { fail Problem { message: "Could not register this shortcut. Try another." } }
+priv fn update_history(mut store: Store, op: str) needs { Mac } fails { Problem } {
+    let data = store.data.clone()
+    data.recent.clear()
+    if op == "history" { data.paused = !data.paused }
+    persist(mut store, data)?
+}
+
+priv fn preference(mut store: Store, key: str) -> str needs { Mac } fails { Problem } {
+    if key == "history" || key == "clear" {
+        update_history(mut store, key)?
+        return "reindex"
+    }
+    // Keep the previous registration until the atomic library write succeeds.
+    let problem = request("prepare-shortcut", key)
+    if !problem.is_empty() { fail Problem { message: problem } }
     let data = store.data.clone()
     data.shortcut = key.clone()
     persist(mut store, data) catch {
         e => {
-            let _ = Mac.run("bind", previous)
+            let _ = Mac.run("cancel-shortcut", "")
             fail e
         }
     }
+    let _ = Mac.run("commit-shortcut", "")
+    ""
 }
 
 priv fn command_action(mut s: Session, op: str, mut store: Store) -> str needs { Mac } fails { Problem } {
@@ -65,10 +79,7 @@ priv fn command_action(mut s: Session, op: str, mut store: Store) -> str needs {
             return "refresh"
         }
         "clear" | "history" => {
-            let data = store.data.clone()
-            data.recent.clear()
-            if op == "history" { data.paused = !data.paused }
-            persist(mut store, data)?
+            update_history(mut store, op)?
             query(mut s, "")
             s.notice = if op == "clear" { "Recent launches cleared" } else if store.data.paused { "Recent launches cleared and paused" } else { "Recent launches resumed" }
             return "reindex"
@@ -82,7 +93,7 @@ priv fn command_action(mut s: Session, op: str, mut store: Store) -> str needs {
         "spaces" => query(mut s, "@")
         "commands" => query(mut s, ">")
         "math" => query(mut s, "12 km to mi")
-        "shortcut" => enter(mut s, .Shortcut, "")
+        "shortcut" => return "settings"
         "help" => enter(mut s, .Help, "")
         "back" => back(mut s)
         _ => {}
@@ -212,6 +223,7 @@ priv fn handle(mut s: Session, e: Event, rows: Vec<Item>, mut store: Store) -> s
         return ""
     }
     s.index = e.index
+    if e.name == "settings" { return "settings" }
     if s.mode == .Search && e.name == "unstack" {
         if s.input.is_empty() && !s.staged.is_empty() { let _ = s.staged.try_remove(s.staged.len() - 1) }
         return ""
@@ -268,12 +280,6 @@ priv fn handle(mut s: Session, e: Event, rows: Vec<Item>, mut store: Store) -> s
             if row.target != "back" { back(mut s) }
             command_action(mut s, row.target, mut store)?
         }
-        .Shortcut => {
-            save_shortcut(mut store, row.target)?
-            back(mut s)
-            s.notice = "Shortcut set to ${row.note}"
-            ""
-        }
         .Forget => {
             if row.target == "remove" {
                 let data = store.data.clone()
@@ -305,20 +311,25 @@ priv fn launch(mut store: Store) -> u8 needs { Mac, std.sys.Fs } {
             continue
         }
         let action = ""
-        if e.name == "show" || e.name == "help" || e.name == "new" {
+        let opening = e.name == "show" || e.name == "help" || e.name == "new"
+        if opening {
             s = Session {}
-            let path = store.path.clone()
-            if (try load(path)).ok() is .Some(latest) {
+            if e.name == "help" { enter(mut s, .Help, "") }
+            if e.name == "new" { s.building = true }
+        } else if e.name == "preference" {
+            action = preference(mut store, e.input) catch { problem => { s.notice = problem.message; "" } }
+        } else if e.name != "settings-closed" {
+            action = handle(mut s, e, rows, mut store) catch { problem => { s.notice = problem.message; "" } }
+        }
+        let settings = action == "settings"
+        if opening || settings {
+            if (try load(store.path)).ok() is .Some(latest) {
                 if latest.raw != store.raw { store = latest; action = "reindex" }
             } else { s.notice = "Cannot reload library. Changes will not overwrite it." }
-            if history_failed && s.notice.is_empty() {
+            if opening && history_failed && s.notice.is_empty() {
                 s.notice = "Opened, but could not update recent launches"
                 history_failed = false
             }
-            if e.name == "help" { enter(mut s, .Help, "") }
-            if e.name == "new" { s.building = true }
-        } else {
-            action = handle(mut s, e, rows, mut store) catch { problem => { s.notice = problem.message; "" } }
         }
         if action == "quit" { return 0 }
         if action == "skip" { continue }
@@ -334,6 +345,15 @@ priv fn launch(mut store: Store) -> u8 needs { Mac, std.sys.Fs } {
         if action == "reindex" || action == "refresh" {
             index = catalog(apps, store.data)
             for c in mut s.entries { personalize(mut c, store.data) }
+        }
+        if settings || e.name == "preference" {
+            Mac.present(std.json.encode(Settings {
+                shortcut: store.data.shortcut.clone()
+                paused: store.data.paused
+                recent: store.data.recent.len()
+                notice: std.mem.take(mut s.notice)
+            }))
+            continue
         }
         let model = page(s, index, store.data)
         if action == "stacked" { model.select_from = .Some(stack_selection_start(s)) }

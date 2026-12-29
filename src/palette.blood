@@ -1,7 +1,7 @@
 namespace vena
 
 @derive(Copy, Eq)
-priv enum Mode { Search, Actions, Alias, Name, Help, Shortcut, Forget }
+priv enum Mode { Search, Actions, Alias, Name, Help, Forget }
 
 priv struct Session {
     priv mode: Mode = .Search
@@ -19,6 +19,14 @@ priv struct Session {
     priv directory: str = ""
     priv entries: Vec<Candidate> = []
     priv unavailable: bool = false
+}
+
+@derive(std.Json)
+priv struct Settings {
+    priv shortcut: str
+    priv paused: bool
+    priv recent: u64
+    priv notice: str
 }
 
 @derive(std.Json)
@@ -89,7 +97,7 @@ priv fn help_rows() -> Vec<Item> {
         option("Calculate or convert units", "math", ("equal", "12 km to mi")),
         option("Actions for a result", "back", ("list.bullet", "⌘ K")),
         option("Pin or unpin a result", "back", ("pin", "⌘ P")),
-        option("Change global shortcut", "shortcut", ("command", ""))
+        option("Vena Settings: change global shortcut", "shortcut", ("gearshape", "⌘ ,"))
     ]
 }
 
@@ -212,18 +220,6 @@ priv fn page(s: Session, index: Vec<Candidate>, lib: Library) -> Page needs { Ma
             p.placeholder = "Find a shortcut…"
             p.rows = filtered(help_rows(), s.input)
             mark_matches(mut p, s.input)
-            p.tool = "Back"
-        }
-        .Shortcut => {
-            p.heading = "Global Shortcut"
-            p.placeholder = "Choose how to summon Vena"
-            p.rows = [
-                option("Option + Space", "option", ("option", "⌥ Space")),
-                option("Control + Option + Space", "control", ("command", "⌃ ⌥ Space")),
-                option("Control + Option + V", "v", ("v.square", "⌃ ⌥ V"))
-            ]
-            let key = request("shortcut", "")
-            for row in mut p.rows { row.staged = row.target == key }
             p.tool = "Back"
         }
     }

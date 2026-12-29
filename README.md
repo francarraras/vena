@@ -23,7 +23,17 @@ make run
 
 In file search or a folder, **Tab** selects just the filename. Type the next name to stay in that scope, or **Esc** to leave it with your stack intact. Click a chip to remove it, or use **Backspace** in an empty search to undo your last pick. **+N** shows the full list before saving. Escape from regular search clears the stack. Closing the panel discards it. A saved workspace reopens paths in order, not window layouts.
 
-Summon Vena with **⌥ Space** or the V in the menu bar. If the shortcut is taken, check the menu for **⌃ ⌥ Space** or **⌃ ⌥ V**. If all are taken, the menu still works. Search `> change global shortcut` to switch. To quit, use **⌘ Q** while the panel is open, or the menu.
+Open Vena with **⌥ Space** or the V in the menu bar. The menu shows the active shortcut. If the saved shortcut is taken, Vena tries **⌥ Space**, **⌃ ⌥ Space**, then **⌃ ⌥ V** without replacing your preference. If all are taken, the menu still works. To quit, use **⌘ Q** or the menu.
+
+### Change the shortcut
+
+Click the gear, press **⌘ ,** in Vena, or choose **Settings…** from the menu bar. Select **Command + Space** to use either Command key with the space bar. The active shortcut updates immediately. **Done** returns to your search and stack.
+
+If **⌘ Space** is in use, your old shortcut stays active. Check **System Settings → Keyboard → Keyboard Shortcuts → Spotlight**. If “Show Spotlight search” uses **⌘ Space**, change or disable that shortcut, then select **Command + Space** again in Vena. Other launchers can also reserve it.
+
+**Record Shortcut…** accepts Space with Command, Option or Control. For a letter or number, hold at least two of those modifiers. Shift is optional. Press **Esc** to cancel. Settings also lets you clear or pause recent launches.
+
+### More ways to use Vena
 
 | Try | Result |
 |---|---|

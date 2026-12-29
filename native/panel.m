@@ -1,6 +1,8 @@
 #import "panel.h"
 #import "controls.h"
 #import "mark.h"
+#import "settings.h"
+#import "shortcut.h"
 #import <Carbon/Carbon.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -17,8 +19,9 @@ static NSDictionary *page;
 static NSArray<NSDictionary *> *rows;
 static NSMutableArray *events;
 static BOOL showing;
-static EventHotKeyRef hotKey;
-static NSString *binding;
+static NSButton *gear;
+static VenaSettings *settings;
+static NSString *shortcutLabel;
 static NSCache<NSString *, NSImage *> *appIcons;
 static BOOL rendering;
 
@@ -32,11 +35,9 @@ static NSTextField *label(NSRect frame, CGFloat size, NSFontWeight weight, unsig
     return l;
 }
 
-static NSString *shortcutTitle(void) {
-    if ([binding isEqual:@"option"]) return @"⌥ Space";
-    if ([binding isEqual:@"control"]) return @"⌃ ⌥ Space";
-    if ([binding isEqual:@"v"]) return @"⌃ ⌥ V";
-    return @"Menu bar only";
+static void updateMenuShortcut(void) {
+    shortcutLabel = shortcutTitle(currentKey());
+    [status.menu itemAtIndex:0].title = [@"Show Vena      " stringByAppendingString:shortcutLabel];
 }
 
 @interface VenaBackdrop : NSView @end
@@ -216,7 +217,7 @@ static void footerContent(void) {
     hint.toolTip = message;
     guide.hidden = message.length > 0 || !root;
     if (!guide.hidden) {
-        [guide label:[NSString stringWithFormat:@"%@   ·   Shortcuts", shortcutTitle()] key:@"?" accent:NO];
+        [guide label:[NSString stringWithFormat:@"%@   ·   Shortcuts", shortcutLabel] key:@"?" accent:NO];
         [guide setFrameOrigin:NSMakePoint(14, y)];
     }
 }
@@ -244,12 +245,21 @@ static void footerContent(void) {
         }
         else if (cmd && e.keyCode == kVK_RightArrow && [page[@"tool"] isEqual:@"Actions"] && table.selectedRow >= 0 && [rows[table.selectedRow][@"kind"] isEqual:@"folder"]) op = @"browse";
         else if (cmd && [ch isEqual:@"c"] && (e.modifierFlags & NSEventModifierFlagShift)) op = @"copy";
-        else if (cmd) op = @{@"k":@"actions", @"p":@"pin", @"s":@"save", @"f":@"files", @"q":@"quit", @"w":@"back"}[ch];
+        else if (cmd) op = @{@",":@"settings", @"k":@"actions", @"p":@"pin", @"s":@"save", @"f":@"files", @"q":@"quit", @"w":@"back"}[ch];
         if (op) { enqueue(op); return; }
     }
     [super sendEvent:e];
 }
 @end
+
+static void requestPanel(NSString *op) {
+    if (settings) {
+        if (settings.attachedSheet) return;
+        [settings close];
+        if (showing && [op isEqual:@"show"]) return; // Closing Settings resumes the suspended search.
+    }
+    enqueue(op);
+}
 
 @interface VenaHost : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate>
 @end
@@ -271,9 +281,17 @@ static VenaHost *host;
 }
 - (void)tableViewSelectionDidChange:(NSNotification *)note { if (!rendering) footerContent(); }
 - (void)controlTextDidChange:(NSNotification *)note { enqueue(@"input"); }
-- (void)windowDidResignKey:(NSNotification *)note { dismissPanel(); }
+- (void)windowDidResignKey:(NSNotification *)note {
+    if (note.object == panel && !settings) dismissPanel();
+}
+- (void)windowWillClose:(NSNotification *)note {
+    if (note.object != settings) return;
+    settings = nil;
+    if (showing) enqueue(@"settings-closed");
+    else if (NSApp.active) [NSApp hide:nil];
+}
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
-    if (!showing || !panel.visible) enqueue(@"show");
+    if (!showing || !panel.visible) requestPanel(@"show");
     else [panel makeKeyAndOrderFront:nil];
     return YES;
 }
@@ -282,10 +300,15 @@ static VenaHost *host;
     else if (sender == stage) enqueue(@"stage");
     else if (sender == files) enqueue([page[@"file_search"] boolValue] ? @"back" : @"files");
     else if (sender == guide) enqueue(@"guide");
+    else if (sender == gear) enqueue(@"settings");
     else if (sender == table && table.clickedRow < 0) return;
     else enqueue(@"open");
 }
-- (void)menu:(NSMenuItem *)sender { enqueue(sender.representedObject); }
+- (void)menu:(NSMenuItem *)sender {
+    NSString *op = sender.representedObject;
+    if ([op isEqual:@"settings"] || [op isEqual:@"quit"]) enqueue(op);
+    else requestPanel(op);
+}
 @end
 
 static void createPanel(void) {
@@ -302,7 +325,7 @@ static void createPanel(void) {
     appIcons = [NSCache new];
     appIcons.countLimit = 128;
     panel.contentView = view;
-    field = [[NSTextField alloc] initWithFrame:NSMakeRect(61, 17, width - 176, 30)];
+    field = [[NSTextField alloc] initWithFrame:NSMakeRect(61, 17, width - 210, 30)];
     field.delegate = host; field.bordered = NO; field.drawsBackground = NO;
     field.focusRingType = NSFocusRingTypeNone; field.usesSingleLineMode = YES;
     field.font = [NSFont systemFontOfSize:20 weight:NSFontWeightRegular];
@@ -310,6 +333,14 @@ static void createPanel(void) {
     field.automaticTextCompletionEnabled = NO;
     [view addSubview:field];
     files = [VenaKeyButton on:view target:host action:@selector(button:)];
+    gear = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"gearshape" accessibilityDescription:@"Vena Settings"] target:host action:@selector(button:)];
+    gear.frame = NSMakeRect(width - 44, 16, 30, 30);
+    gear.bordered = NO;
+    gear.refusesFirstResponder = YES;
+    gear.contentTintColor = ink(0xc7c6c5, 1);
+    gear.toolTip = @"Vena Settings (⌘,)";
+    gear.accessibilityLabel = @"Vena Settings";
+    [view addSubview:gear];
     heading = label(NSMakeRect(20, 71, width - 130, 18), 12, NSFontWeightMedium, 0xb5b2b6);
     position = label(NSMakeRect(width - 106, 71, 86, 18), 11, NSFontWeightRegular, 0xa9a6ac);
     position.font = [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];
@@ -343,13 +374,30 @@ static void createPanel(void) {
     table.accessibilityLabel = @"Vena results";
 }
 
+NSScreen *launcherScreen(void) {
+    NSPoint mouse = NSEvent.mouseLocation;
+    for (NSScreen *screen in NSScreen.screens) if (NSPointInRect(mouse, screen.frame)) return screen;
+    return NSScreen.mainScreen;
+}
+
 void vena_present(const uint8_t *p, size_t n) {
     @autoreleasepool {
-        if (!showing) return;
         NSData *data = [NSData dataWithBytesNoCopy:(void *)p length:n freeWhenDone:NO];
+        NSDictionary *model = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if (model[@"shortcut"]) {
+            if (!settings) {
+                settings = [VenaSettings new];
+                settings.delegate = host;
+                [panel orderOut:nil];
+            }
+            [settings displaySettings:model];
+            updateMenuShortcut();
+            return;
+        }
+        if (!showing || settings) return;
         rendering = YES;
         NSArray *previous = rows, *oldMarks = page[@"matches"];
-        page = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        page = model;
         rows = page[@"rows"];
         BOOL compact = rows.count <= 1 && [page[@"heading"] isEqual:@"Results"];
         CGFloat listTop = compact ? 70 : top;
@@ -359,9 +407,7 @@ void vena_present(const uint8_t *p, size_t n) {
         NSRect frame = panel.frame;
         CGFloat y = NSMaxY(frame);
         if (!panel.visible) {
-            NSScreen *screen = NSScreen.mainScreen;
-            for (NSScreen *s in NSScreen.screens) if (NSPointInRect(NSEvent.mouseLocation, s.frame)) screen = s;
-            NSRect visible = screen.visibleFrame;
+            NSRect visible = launcherScreen().visibleFrame;
             frame.origin.x = round(NSMidX(visible) - width / 2);
             y = round(NSMaxY(visible) - MAX(8, (visible.size.height - (top + maxRows * rowHeight + footer + stackHeight)) * .38));
         }
@@ -396,7 +442,7 @@ void vena_present(const uint8_t *p, size_t n) {
             BOOL inFiles = [page[@"file_search"] boolValue];
             [files label:inFiles ? @"Exit" : @"Files" key:inFiles ? @"esc" : @"⌘ F" accent:NO];
             files.toolTip = inFiles ? @"Exit file search" : @"Search files with Spotlight";
-            [files placeBefore:width - 14 at:16];
+            [files placeBefore:NSMinX(gear.frame) - 4 at:16];
         }
         empty.hidden = rows.count > 0;
         if (!empty.hidden) {
@@ -428,7 +474,7 @@ void vena_present(const uint8_t *p, size_t n) {
     }
 }
 
-static void queueEvent(NSString *name, NSInteger chip) {
+static void queueEvent(NSString *name, NSInteger chip, NSString *input) {
     // One edit can produce multiple text-service notifications. Never coalesce
     // across an action: Return must apply to the results for the preceding edit.
     BOOL wake = !events.count;
@@ -438,15 +484,16 @@ static void queueEvent(NSString *name, NSInteger chip) {
     if (chip >= 0) {
         [events addObject:@{@"name":name, @"input":@"", @"index":@(chip), @"selection":@(index)}];
     } else {
-        [events addObject:@{@"name":name, @"input":field.stringValue ?: @"", @"index":@(index)}];
+        [events addObject:@{@"name":name, @"input":input ?: field.stringValue ?: @"", @"index":@(index)}];
     }
     if (!wake) return;
     // Text services, metadata notifications and global hotkeys may arrive inside nextEvent.
     [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:YES];
 }
 
-void enqueue(NSString *name) { queueEvent(name, -1); }
-void enqueueRemoval(NSUInteger index) { queueEvent(@"remove-stack", (NSInteger)index); }
+void enqueue(NSString *name) { queueEvent(name, -1, nil); }
+void enqueueRemoval(NSUInteger index) { queueEvent(@"remove-stack", (NSInteger)index, nil); }
+void enqueuePreference(NSString *value) { queueEvent(@"preference", -1, value); }
 
 void dismissPanel(void) {
     if (!showing) return;
@@ -476,27 +523,10 @@ NSDictionary *nextEvent(void) {
 
 static OSStatus onHotKey(EventHandlerCallRef call, EventRef event, void *context) {
     (void)call; (void)event; (void)context;
-    if (showing) dismissPanel();
-    else enqueue(@"show");
+    if (settings.recording && settings.keyWindow) [settings recordCurrentShortcut];
+    else if (showing && !settings) dismissPanel();
+    else requestPanel(@"show");
     return noErr;
-}
-
-NSString *currentKey(void) { return binding ?: @""; }
-
-BOOL bindKey(NSString *key) {
-    if ([key isEqual:binding]) return YES;
-    EventHotKeyRef newKey = NULL;
-    if (key.length) {
-        UInt32 modifiers = [key isEqual:@"option"] ? optionKey : controlKey | optionKey;
-        UInt32 code = [key isEqual:@"v"] ? kVK_ANSI_V : kVK_Space;
-        EventHotKeyID identifier = { 'Vena', 1 };
-        if (RegisterEventHotKey(code, modifiers, identifier, GetApplicationEventTarget(), kEventHotKeyExclusive, &newKey) != noErr) return NO;
-    }
-    if (hotKey) UnregisterEventHotKey(hotKey);
-    hotKey = newKey;
-    binding = key;
-    [status.menu itemAtIndex:0].title = [@"Show Vena      " stringByAppendingString:shortcutTitle()];
-    return YES;
 }
 
 static void addMenuItem(NSString *title, NSString *op) {
@@ -542,14 +572,11 @@ BOOL beginPanel(NSString *shortcut) {
     addMenuItem(@"Show Vena", @"show");
     addMenuItem(@"New Workspace…", @"new");
     addMenuItem(@"Keyboard Shortcuts", @"help");
+    addMenuItem(@"Settings…", @"settings");
     [status.menu addItem:NSMenuItem.separatorItem];
     addMenuItem(@"Quit Vena", @"quit");
-    EventTypeSpec spec = {kEventClassKeyboard, kEventHotKeyPressed};
-    if (InstallApplicationEventHandler(onHotKey, 1, &spec, NULL, NULL) == noErr) {
-        for (NSString *key in [NSOrderedSet orderedSetWithArray:@[shortcut, @"option", @"control", @"v"]]) {
-            if (bindKey(key)) break;
-        }
-    }
+    startShortcuts(shortcut, onHotKey);
+    updateMenuShortcut();
     enqueue(@"show");
     return YES;
 }
