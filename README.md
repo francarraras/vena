@@ -2,9 +2,12 @@
 
 A keyboard launcher for Apple silicon Macs. Stack apps, files and folders as you search. Open the set once or name it and use it again. Built with [Blood](https://github.com/anomalyco/blood) and AppKit. No accounts, AI, telemetry, subscription or extension runtime.
 
-![Vena showing a Stack while you keep searching](Preview.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="Preview.png">
+  <img src="demo/Vena.webp" alt="Vena switches between Orbit, Accelerate and Eclipse with TextEdit and Downloads stacked, then finds TextEdit as you type txed." width="960">
+</picture>
 
-[Home screen](Home.png) · [Watch Orbit, Accelerate and Eclipse switch mid-search](demo/Vena.mp4) (16.5 seconds, silent)
+[Play the full film](https://francarraras.com/projects/vena/) (16.5 seconds, silent) · [Download MP4](https://github.com/francarraras/vena/raw/refs/heads/main/demo/Vena.mp4) · [Home screen](Home.png) · [Stack](Preview.png)
 
 ## Try it in a minute
 
@@ -91,6 +94,8 @@ The first `make` downloads the pinned Sparkle SDK and checks its SHA-256 digest.
 
 Keep each pull request focused on one change. Describe the result, link the issue if there is one, and include a failing example where practical. Remove personal paths and names from reports and screenshots.
 
+[GitHub Actions](https://github.com/francarraras/vena/actions/workflows/verify.yml) builds and tests the app on Apple silicon, compiles the UI driver and checks the extracted ZIP. Run the interactive checks below on a Mac for changes to the launcher.
+
 - `make check`: native Blood tests, check/lint, bundle verification and isolated CLI tests.
 - `make ui-check`: in a logged-in desktop session with Spotlight available. Briefly shows a real test panel with a disposable profile, exercises two temporary background apps through Launch Services, and reports first presentation, recall and edit latency. These are app timings through AppKit drawing, not screen refresh times.
 - `make bench`: ranks 2,048 synthetic candidates in memory and times fresh CLI processes with warm filesystem caches. `tests/bench.py` also accepts two executable paths for alternating comparisons.
@@ -108,6 +113,8 @@ On the signing Mac, keep Sparkle’s `org.blood-lab.vena` signing key in the log
 3. For an approved release, attach the exact ZIP and checksum to the GitHub release tagged `v<version>`. Verify the download before copying `target/appcast.xml` to `appcast.xml` on `main`. Don’t edit the signed XML or repackage the ZIP. Check from a previous build after the feed is live.
 
 ## Rebuild the demo (optional)
+
+To regenerate the six-second README loop from [the full film](demo/Vena.mp4), run `sh demo/preview.sh` from the Vena repo with FFmpeg and its `libwebp_anim` encoder. The loop is sped up for the README; it isn't a benchmark.
 
 The film shows the same selection and stack in all three themes, then follows `t` → `tx` → `txe` → `txed`. The **2.3 ms** figure comes from the first Apple M4 Max run without image capture: 40 field edits through AppKit’s `displayIfNeeded` (median 2.29 ms, p95 6.35 ms). Two repeat runs had medians of 2.86 and 3.01 ms. These are app timings, not display refresh or app launch. The film sets the typing rhythm separately.
 
