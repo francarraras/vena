@@ -3,6 +3,7 @@
 #import "mark.h"
 #import "settings.h"
 #import "shortcut.h"
+#import "updates.h"
 #import <Carbon/Carbon.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -264,6 +265,11 @@ static void requestPanel(NSString *op) {
 @interface VenaHost : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate>
 @end
 static VenaHost *host;
+static void hideIfIdle(void) {
+    // Hiding this menu-bar app would also hide Sparkle's offer or progress window.
+    if (NSApp.active && !updateSessionInProgress()) [NSApp hide:nil];
+}
+
 @implementation VenaHost
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)view { return (NSInteger)rows.count; }
 - (NSView *)tableView:(NSTableView *)view viewForTableColumn:(NSTableColumn *)column row:(NSInteger)i {
@@ -288,7 +294,7 @@ static VenaHost *host;
     if (note.object != settings) return;
     settings = nil;
     if (showing) enqueue(@"settings-closed");
-    else if (NSApp.active) [NSApp hide:nil];
+    else hideIfIdle();
 }
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
     if (!showing || !panel.visible) requestPanel(@"show");
@@ -502,7 +508,7 @@ void dismissPanel(void) {
     [panel orderOut:nil];
     [stackBar removeFromSuperview];
     stackBar = nil;
-    if (NSApp.active) [NSApp hide:nil];
+    hideIfIdle();
     enqueue(@"closed");
 }
 
@@ -573,6 +579,7 @@ BOOL beginPanel(NSString *shortcut) {
     addMenuItem(@"New Workspace…", @"new");
     addMenuItem(@"Keyboard Shortcuts", @"help");
     addMenuItem(@"Settings…", @"settings");
+    addUpdateMenuItem(status.menu);
     [status.menu addItem:NSMenuItem.separatorItem];
     addMenuItem(@"Quit Vena", @"quit");
     startShortcuts(shortcut, onHotKey);

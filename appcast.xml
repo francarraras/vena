@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>Vena</title>
+        <link>https://github.com/francarraras/vena/releases</link>
+        <description>Stable updates for Vena on macOS.</description>
+        <sparkle:bundleIdentifier>org.blood-lab.vena</sparkle:bundleIdentifier>
+    </channel>
+</rss><!-- sparkle-signatures:
+edSignature: Ps3S4Izd2y+1NgQDAir+VAKw3+bdZ8TigPL7zJ4faF9dEqmn8IfV+DtvuI4mhfLrd4suJjRvWByD2edD1C9PDg==
+length: 658
+-->

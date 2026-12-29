@@ -2,6 +2,7 @@
 #import "mark.h"
 #import "panel.h"
 #import "shortcut.h"
+#import "updates.h"
 #import <QuartzCore/QuartzCore.h>
 
 static const CGFloat width = 504, inset = 24, rowHeight = 43;
@@ -52,7 +53,7 @@ static const CGFloat width = 504, inset = 24, rowHeight = 43;
     NSTextField *_active, *_notice, *_historyDetail;
     NSButton *_record, *_keyboard, *_clear, *_done;
     NSSwitch *_remember;
-    NSView *_choices, *_history;
+    NSView *_choices, *_updates, *_history;
     NSString *_message;
     BOOL _warning, _showKeyboard;
 }
@@ -73,8 +74,17 @@ static const CGFloat width = 504, inset = 24, rowHeight = 43;
     return button;
 }
 
+- (NSView *)section:(CGFloat)height {
+    SettingsView *section = [[SettingsView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
+    NSBox *line = [[NSBox alloc] initWithFrame:NSMakeRect(inset, 0, width - 2 * inset, 1)];
+    line.boxType = NSBoxSeparator;
+    [section addSubview:line];
+    [self.contentView addSubview:section];
+    return section;
+}
+
 - (instancetype)init {
-    NSRect bounds = NSMakeRect(0, 0, width, 424);
+    NSRect bounds = NSMakeRect(0, 0, width, 494);
     if (!(self = [super initWithContentRect:bounds styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO])) return nil;
     self.title = @"Vena Settings";
     self.releasedWhenClosed = NO;
@@ -116,11 +126,17 @@ static const CGFloat width = 504, inset = 24, rowHeight = 43;
     [view addSubview:_notice];
     _keyboard = [self button:@"Open Keyboard Settings…" action:@selector(openKeyboard:) in:view frame:NSMakeRect(inset - 5, 0, 192, 31)];
 
-    _history = [[SettingsView alloc] initWithFrame:NSMakeRect(0, 0, width, 121)];
-    [view addSubview:_history];
-    NSBox *line = [[NSBox alloc] initWithFrame:NSMakeRect(inset, 0, width - 2 * inset, 1)];
-    line.boxType = NSBoxSeparator;
-    [_history addSubview:line];
+    _updates = [self section:70];
+    [self label:@"Software Updates" in:_updates frame:NSMakeRect(inset, 17, 250, 19) size:14 secondary:NO];
+    NSDictionary *info = NSBundle.mainBundle.infoDictionary;
+    NSString *version = info[@"CFBundleShortVersionString"];
+    NSString *detail = version ? [NSString stringWithFormat:@"Vena %@ (build %@)", version, info[@"CFBundleVersion"]] : @"Updates require Vena.app";
+    [self label:detail in:_updates frame:NSMakeRect(inset, 38, 250, 18) size:12.5 secondary:YES];
+    NSButton *check = updateButton();
+    check.frame = NSMakeRect(width - inset - 161, 20, 166, 32);
+    [_updates addSubview:check];
+
+    _history = [self section:121];
     [self label:@"Remember recent launches" in:_history frame:NSMakeRect(inset, 17, 360, 19) size:14 secondary:NO];
     _historyDetail = [self label:@"" in:_history frame:NSMakeRect(inset, 38, 396, 18) size:12.5 secondary:YES];
     _remember = [[NSSwitch alloc] initWithFrame:NSMakeRect(width - inset - 40, 21, 40, 26)];
@@ -146,7 +162,8 @@ static const CGFloat width = 504, inset = 24, rowHeight = 43;
         [_keyboard setFrameOrigin:NSMakePoint(inset - 5, y + 6)];
         y = NSMaxY(_keyboard.frame);
     }
-    [_history setFrameOrigin:NSMakePoint(0, y + 18)];
+    [_updates setFrameOrigin:NSMakePoint(0, y + 18)];
+    [_history setFrameOrigin:NSMakePoint(0, NSMaxY(_updates.frame))];
     // A longer warning must not move a different shortcut under the pointer.
     NSRect frame = [self frameRectForContentRect:NSMakeRect(0, 0, width, NSMaxY(_history.frame))];
     frame.origin = NSMakePoint(NSMinX(self.frame), NSMaxY(self.frame) - NSHeight(frame));
