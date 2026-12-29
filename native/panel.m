@@ -3,6 +3,7 @@
 #import "mark.h"
 #import "settings.h"
 #import "shortcut.h"
+#import "updates.h"
 #import <Carbon/Carbon.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -573,6 +574,7 @@ BOOL beginPanel(NSString *shortcut) {
     addMenuItem(@"New Workspace…", @"new");
     addMenuItem(@"Keyboard Shortcuts", @"help");
     addMenuItem(@"Settings…", @"settings");
+    addUpdateMenuItem(status.menu);
     [status.menu addItem:NSMenuItem.separatorItem];
     addMenuItem(@"Quit Vena", @"quit");
     startShortcuts(shortcut, onHotKey);

@@ -9,7 +9,8 @@ Package {
     ffi: Ffi {
         symbols: ["vena_*"]
         macos: Link {
-            c_sources: ["native/platform.m", "native/panel.m", "native/controls.m", "native/shortcut.m", "native/settings.m"]
+            c_sources: ["native/platform.m", "native/panel.m", "native/controls.m", "native/shortcut.m", "native/settings.m", "native/updates.m"]
+            include_dirs: ["target/include"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
             frameworks: ["Foundation", "AppKit", "Carbon", "QuartzCore"]
         }
