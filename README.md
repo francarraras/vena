@@ -4,11 +4,15 @@ A keyboard launcher for Apple silicon Macs. Stack apps, files and folders as you
 
 ![Vena showing a Stack while you keep searching](Preview.png)
 
+[Home screen](Home.png) · [Watch the workspace demo](demo/Vena.mp4) (15.5 seconds, silent, filmed in Vena 0.2)
+
 ## Try it in a minute
 
 **Early access, 0.3.0.** Targets macOS 15 or newer on arm64. Use Xcode Command Line Tools and [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23) on `PATH`. Blood is pre-alpha; newer compilers may not be compatible. Build locally from source: the development app is ad-hoc signed, not notarized, and macOS may block a downloaded copy. No service or API key is required.
 
 ```sh
+git clone https://github.com/francarraras/vena.git
+cd vena
 make check
 make run
 ```
@@ -58,6 +62,18 @@ Search and members return JSON. `workspace` replaces an existing set with the sa
 
 `src/` contains Blood ranking, calculator, workspace storage and UI state; `native/` bridges the panel, hotkey, Spotlight, filesystem and Launch Services. For a bug report include macOS, `blood --version`, the smallest reproducing query and expected result. Replace personal paths and names first. Changes should include a failing case where practical.
 
-The optional `Vena-Bloodshot-source.zip` from 0.2 contains the original demo scene and five captures, not an app dependency. Extract it into a Bloodshot source checkout at `6ec06a28b1957b1719ffedb4e9dbbbc68ff23489`. With the engine set up, run `./scripts/bloodshot verify vena` and `./scripts/bloodshot render vena target/Vena.mp4 --backend ffmpeg`.
+## Rebuild the demo (optional)
+
+The [Bloodshot scene](demo/bloodshot/src/examples/flagship/vena.blood) and [five native captures](demo/bloodshot/assets/vena/) are separate from the app. To render the original Vena 0.2 film, start in the Vena repo with FFmpeg installed:
+
+```sh
+git clone https://github.com/anomalyco/bloodshot.git ../bloodshot-vena
+git -C ../bloodshot-vena checkout --detach 6ec06a28b1957b1719ffedb4e9dbbbc68ff23489
+cp -R demo/bloodshot/. ../bloodshot-vena/
+cd ../bloodshot-vena
+./scripts/bloodshot setup
+./scripts/bloodshot verify vena
+./scripts/bloodshot render vena target/Vena.mp4 --backend ffmpeg
+```
 
 [MIT license](LICENSE). Vena is independent of Anomaly and Raycast.

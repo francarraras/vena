@@ -1,0 +1,531 @@
+/// Vena · Deep work. The two sides of the fold become an app and a folder.
+/// The five plates are native 2× captures. Their text, icons and selection state
+/// live in the images; the keyboard and editorial type live outside them.
+namespace bloodshot.vena
+
+priv const GROUND: ui.Color = ui.Color.from_rgb(0x101013u32, 1.0)
+priv const WHITE: ui.Color = ui.Color.from_rgb(0xfff9f5u32, 1.0)
+priv const PEACH: ui.Color = ui.Color.from_rgb(0xffab72u32, 1.0)
+priv const CORAL: ui.Color = ui.Color.from_rgb(0xff4462u32, 1.0)
+priv const TIP: ui.Color = ui.Color.from_rgb(0xc02f50u32, 1.0)
+priv const BLUSH: ui.Color = ui.Color.from_rgb(0xff8d81u32, 1.0)
+priv const FIRST_TAB: u64 = 269
+priv const SECOND_TAB: u64 = 321
+priv const SAVE: u64 = 440
+priv const CONFIRM: u64 = 556
+priv const OPEN: u64 = 737
+priv const END: u64 = 930
+
+// Keep contact, shutter and edit on the same clock, including subframe samples.
+priv fn frame(n: u64) -> u64 { bloodshot.frame_to_ns(n, bloodshot.Fps(60u32)) }
+
+priv fn phase(t: u64, a: u64, b: u64) -> f32 {
+    let start = frame(a)
+    bloodshot.ramp(t, start, frame(b) - start)
+}
+
+priv fn arrive(t: u64, a: u64, b: u64) -> f32 {
+    bloodshot.ease_at(.QuintOut, phase(t, a, b))
+}
+
+priv fn travel(t: u64, a: u64, b: u64) -> f32 {
+    bloodshot.ease_at(.Bezier { x1: 0.65, y1: 0.0, x2: 0.22, y2: 1.0 }, phase(t, a, b))
+}
+
+priv fn press(t: u64, contact: u64) -> f32 {
+    let down = phase(t, contact - 5, contact)
+    down * down - bloodshot.ease_at(.BackOut, phase(t, contact + 2, contact + 14))
+}
+
+priv fn mix(a: f32, b: f32, u: f32) -> f32 { a + (b - a) * u }
+
+// A sharp edge belongs to two adjacent triangles. Leave only the outside
+// silhouette anti-aliased, including at the tight turns of the folded paper.
+@derive(Copy)
+priv struct Vertex { priv x: f32, priv y: f32, priv color: ui.Color }
+
+priv fn face(mut s: bloodshot.Stage, a: Vertex, b: Vertex, c: Vertex, edges: u32) {
+    s.tri(ui.engine.tri_inst(a.x, a.y, b.x, b.y, c.x, c.y, a.color, b.color, c.color,
+        1.0, ui.engine.NO_CLIP, edges))
+}
+
+priv const JOIN: u32 = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA
+priv const INTERIOR: u32 = JOIN | ui.engine.TRI_SHARP_BC
+
+// A single triangle fan per face. The geometry is in the original mark's
+// bottom-up, 100-unit coordinates; gradients run at 110° and 62° respectively.
+priv struct Fold {
+    priv front: bool
+    priv center: Vertex
+    priv edge: Vec<Vertex>
+}
+
+priv fn pigment(front: bool, x: f32, y: f32) -> Vertex {
+    let color = if front {
+        bloodshot.mix_color(CORAL, PEACH, (0.469472 * x + 0.882948 * y - 29.0168) / 97.3957)
+    } else {
+        bloodshot.mix_color(TIP, BLUSH, (0.939693 * y - 0.342020 * x + 5.3079) / 78.2622)
+    }
+    Vertex { x, y, color }
+}
+
+priv fn Fold.line(mut f: Fold, x: f32, y: f32) { f.edge.push(pigment(f.front, x, y)) }
+
+priv fn Fold.curve(mut f: Fold, x1: f32, y1: f32, x2: f32, y2: f32, x3: f32, y3: f32) {
+    let start = f.edge[f.edge.len() - 1]
+    for i in 1..=12 {
+        let t = i.to_f32() / 12.0
+        let q = 1.0 - t
+        let a = q * q * q
+        let b = 3.0 * q * q * t
+        let c = 3.0 * q * t * t
+        let d = t * t * t
+        f.line(a * start.x + b * x1 + c * x2 + d * x3, a * start.y + b * y1 + c * y2 + d * y3)
+    }
+}
+
+priv fn Fold.left() -> Fold {
+    let f = Fold { front: false, center: pigment(false, 31.0, 45.0), edge: [] }
+    f.line(1.0, 78.0)
+    f.line(22.0, 78.0)
+    f.curve(29.0, 78.0, 32.0, 76.0, 35.0, 70.0)
+    f.line(59.0, 23.0)
+    f.line(43.0, 10.0)
+    f.curve(39.0, 10.0, 36.0, 12.0, 34.0, 16.0)
+    f
+}
+
+priv fn Fold.right() -> Fold {
+    let f = Fold { front: true, center: pigment(true, 66.0, 50.0), edge: [] }
+    f.line(35.0, 15.0)
+    f.line(66.0, 81.0)
+    f.curve(69.0, 88.0, 73.0, 90.0, 80.0, 90.0)
+    f.line(100.0, 90.0)
+    f.line(64.0, 17.0)
+    f.curve(62.0, 12.0, 58.0, 10.0, 53.0, 10.0)
+    f.line(43.0, 10.0)
+    f.curve(39.0, 10.0, 36.0, 12.0, 35.0, 15.0)
+    f
+}
+
+@derive(Copy)
+priv struct Hinge { priv x: f32, priv y: f32, priv c: f32, priv s: f32 }
+
+priv fn Hinge.place(h: Hinge, p: Vertex) -> Vertex {
+    let x = p.x - 43.0
+    let y = 10.0 - p.y
+    Vertex { x: h.x + x * h.c - y * h.s, y: h.y + y * h.c + x * h.s, color: p.color }
+}
+
+priv fn Fold.draw(f: Fold, mut s: bloodshot.Stage, x: f32, y: f32, width: f32, spread: f32) {
+    let dir: f32 = if f.front { 1.0 } else { -1.0 }
+    let k = width * 0.01
+    let angle = dir * spread * 0.38
+    let hinge = Hinge {
+        x: x - 7.0 * k + dir * width * 0.16 * spread
+        y: y + 40.0 * k + dir * width * 0.09 * spread
+        c: k * std.f32.cos(angle), s: k * std.f32.sin(angle)
+    }
+    let center = hinge.place(f.center)
+    let a = hinge.place(f.edge[f.edge.len() - 1])
+    for p in f.edge {
+        let b = hinge.place(p)
+        face(mut s, center, a, b, JOIN)
+        a = b
+    }
+}
+
+// Each ribbon is a ruled surface. The two edges change sides at the twist.
+// The cast side goes into wine-coloured shadow, the turning lip catches peach.
+@derive(Copy)
+priv struct Ribbon {
+    priv right: bool
+    priv offset: f32
+    priv bend: f32
+    priv light: f32
+}
+
+priv fn Ribbon.row(r: Ribbon, u: f32) -> (Vertex, Vertex, Vertex) {
+    let d = u - r.bend
+    let sign: f32 = if r.right { -1.0 } else { 1.0 }
+    let width = sign * 136.0 * std.f32.sin(4.7 * d)
+    let tilt = sign * 51.0 * std.f32.cos(4.7 * d)
+    let center = -256.0 + u * (1040.0 + u * (-1280.0 + u * 824.0)) + r.offset
+    let x = if r.right { 960.0 - center } else { center }
+    let y = if r.right { 380.0 - 440.0 * u } else { 160.0 + 440.0 * u }
+    let wine = ui.Color.from_rgb(0x341122u32, 1.0)
+    let edge = if r.right { PEACH } else { BLUSH }
+    let bloom = 1.0 / (1.0 + 110.0 * (d - 0.09) * (d - 0.09))
+    let gleam = 1.0 / (1.0 + 40.0 * (d + 0.30) * (d + 0.30))
+    let back = bloodshot.mix_color(wine, TIP, 0.65 * gleam)
+    let near = bloodshot.mix_color(back, if r.right { PEACH } else { CORAL }, bloom)
+    let middle = bloodshot.mix_color(wine, if r.right { BLUSH } else { CORAL }, 0.92 * bloom + 0.08 * gleam)
+    let far = bloodshot.mix_color(wine, edge, 0.93 * bloom + 0.07 * gleam)
+    (Vertex { x: x - width, y: y - tilt, color: bloodshot.mix_color(GROUND, near, r.light) },
+     Vertex { x: x + width * 0.15, y: y + tilt * 0.15, color: bloodshot.mix_color(GROUND, middle, r.light) },
+     Vertex { x: x + width, y: y + tilt, color: bloodshot.mix_color(GROUND, far, r.light) })
+}
+
+priv fn Ribbon.draw(r: Ribbon, mut s: bloodshot.Stage) {
+    let (a, b, c) = r.row(0.0)
+    for i in 1..=160 {
+        let (d, e, f) = r.row(i.to_f32() / 160.0)
+        face(mut s, a, b, e, INTERIOR)
+        face(mut s, e, d, a, JOIN)
+        face(mut s, b, c, f, JOIN)
+        face(mut s, f, e, b, INTERIOR)
+        a = d
+        b = e
+        c = f
+    }
+}
+
+priv fn pool(mut s: bloodshot.Stage, x: f32, y: f32, radius: f32, color: ui.Color) {
+    let center = Vertex { x, y, color }
+    let rim = bloodshot.with_alpha(color, 0.0)
+    let prev = Vertex { x: x + radius, y, color: rim }
+    for i in 1..=56 {
+        let a = 6.2831853 * i.to_f32() / 56.0
+        let p = Vertex { x: x + radius * std.f32.cos(a), y: y + radius * std.f32.sin(a) * 0.72, color: rim }
+        face(mut s, center, prev, p, INTERIOR)
+        prev = p
+    }
+}
+
+priv fn backdrop(mut s: bloodshot.Stage, t: u64) {
+    let fan = travel(t, 42, 91) - travel(t, 732, 813)
+    let run = travel(t, 125, 174) - travel(t, 178, 215)
+        + travel(t, FIRST_TAB, 305) - travel(t, SECOND_TAB, 359)
+        + travel(t, 539, 587) - travel(t, 617, 659)
+    let follow = travel(t, 228, 284) - travel(t, 372, 453)
+    let pulse = press(t, FIRST_TAB) + press(t, SECOND_TAB) + press(t, SAVE) + press(t, OPEN)
+    let drift = std.f32.sin(bloodshot.secs(t) * 0.87)
+    let offset = -171.0 + 239.0 * fan - 68.0 * run + 8.0 * drift - 4.5 * pulse
+    let light = 0.43 + 0.23 * run + 0.22 * (1.0 - fan) + 0.11 * pulse
+    let skew = 0.027 * drift + 0.08 * follow
+    pool(mut s, 706.0, 108.0, 588.0, ui.Color.from_rgb(0x4b3030u32, 0.39))
+    pool(mut s, 201.0, 470.0, 528.0, ui.Color.from_rgb(0x512336u32, 0.36))
+    let left = Ribbon { right: false, offset, bend: 0.57 + skew, light }
+    let right = Ribbon { right: true, offset: offset + 12.0, bend: 0.66 - skew, light }
+    left.draw(mut s)
+    right.draw(mut s)
+}
+
+// Ink bounds anchor the actual printable centres of ⌘, ↩ and the letterforms;
+// ascenders and the glyphs' different side bearings never steer the keyboard.
+priv struct Line {
+    priv text: str
+    priv style: bloodshot.TypeStyle
+    priv dx: f32
+    priv dy: f32
+    priv width: f32
+}
+
+priv fn Line.new(move text: str, size: f32, weight: u8, color: ui.Color) -> Line needs { bloodshot.TextHost } {
+    let ink = bloodshot.exact_ink(text, size, weight)
+    let box = bloodshot.TypeBox.measure(size, weight)
+    Line {
+        text, style: bloodshot.TypeStyle.new(size, weight, color)
+        dx: ink.x + 0.5 * ink.w, dy: box.base_rel - ink.y_from_base - 0.5 * ink.h
+        width: ink.w
+    }
+}
+
+priv fn Line.draw(l: Line, mut s: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, key: str, x: f32, y: f32) {
+    s.type_line(mut v, key, l.text, x - l.dx, y - l.dy, l.style)
+}
+
+priv struct Key {
+    priv legend: Line
+    priv width: f32
+}
+
+priv fn Key.new(move text: str, width: f32, size: f32) -> Key needs { bloodshot.TextHost } {
+    Key { legend: Line.new(move text, size, ui.FACE_MEDIUM, WHITE), width }
+}
+
+priv fn Key.draw(k: Key, mut s: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, id: str, x: f32, y: f32, force: f32) {
+    let edge = ui.Rect.new(x - k.width * 0.5, y - 31.0, k.width, 72.0)
+    let top = ui.Rect.new(edge.x + 1.5, y - 32.0 + force * 6.0, k.width - 3.0, 65.0)
+    let base = bloodshot.gpu.Surface.sculpted(15.0).lifted(0.92).rimmed(0.48)
+    let fired = ui.Color { r: 71.0, g: 11.5, b: 10.0, a: 1.0 }
+    let bone = ui.Color { r: 8.0, g: 7.5, b: 7.0, a: 1.0 }
+    let tint = bloodshot.mix_color(bone, fired, force)
+    // Stamps inside a precomp paint behind existing ink, front to back.
+    s.surface(top, bloodshot.gpu.Surface { tint, elevation: 0.23, rim: 1.45, radius: 13.5, ..base }, 1.0)
+    s.surface(edge, bloodshot.gpu.Surface { tint: ui.Color { r: 7.5, g: 3.1, b: 3.1, a: 1.0 }, ..base }, 1.0)
+    k.legend.draw(mut s, mut v, id, x, top.y + top.h * 0.5)
+}
+
+// The first search hits on four successive bottoms of travel. The real
+// result flies in against the direction of the key bank, then both hold.
+priv fn query(keys: [Key], mut s: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
+    let settle = travel(t, 175, 202)
+    let away = travel(t, 220, 235)
+    let scale = 1.35 - settle * 0.62 - away * 0.10
+    let y = 263.0 + 135.0 * settle + away * 32.0
+    let enter = phase(t, 132, 142)
+    s.layer_begin(v, bloodshot.gpu.LayerTransform {
+        anchor_x: 480.0, anchor_y: 270.0, ty: y - 270.0
+        sx: scale, sy: scale, opacity: enter * (1.0 - away)
+    })
+    for i in 0..keys.len() {
+        let hit = 151 + i * 9
+        let lift = 1.0 - arrive(t, hit - 19, hit + 2)
+        let x = 480.0 + (i.to_f32() - 1.5) * (84.0 + lift * 14.0)
+        keys[i].draw(mut s, mut v, "letter$i", x, 270.0 + 55.0 * lift, press(t, hit))
+    }
+    s.layer_end(v)
+}
+
+// A single, unbroken two-key chord gets its own travel per switch. The
+// modifier stays down until the S has bottomed out and begun to release.
+priv struct Prompt {
+    priv keys: Vec<Key>
+    priv caption: Line
+    priv width: f32
+}
+
+priv fn Prompt.new(move keys: Vec<Key>, move text: str, size: f32) -> Prompt needs { bloodshot.TextHost } {
+    let caption = Line.new(move text, size, ui.FACE_MEDIUM, WHITE)
+    let width = 12.0 + caption.width
+    for k in keys { width += k.width + 11.0 }
+    Prompt { keys, caption, width }
+}
+
+priv fn Prompt.draw(p: Prompt, mut s: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>,
+        t: u64, id: str, contact: u64, pose: bloodshot.gpu.LayerTransform) {
+    s.layer_begin(v, pose)
+    let x = 480.0 - 0.5 * p.width
+    for i in 0..p.keys.len() {
+        let k = p.keys[i]
+        let force = if i == 0 && p.keys.len() == 2 {
+            travel(t, contact - 10, contact - 4) - arrive(t, contact + 5, contact + 15)
+        } else { press(t, contact) }
+        k.draw(mut s, mut v, "${id}Key$i", x + k.width * 0.5, 270.0, force)
+        x += k.width + 11.0
+    }
+    p.caption.draw(mut s, mut v, id, x + 12.0 + 0.5 * p.caption.width, 270.0)
+    s.layer_end(v)
+}
+
+priv fn prompt_pose(t: u64, a: u64, b: u64) -> bloodshot.gpu.LayerTransform {
+    let lift = 1.0 - arrive(t, a, a + 22)
+    let off = travel(t, b - 12, b)
+    let z = 0.83 * (1.0 - lift * 0.10 - off * 0.04)
+    bloodshot.gpu.LayerTransform {
+        anchor_x: 480.0, anchor_y: 270.0, sx: z, sy: z, ty: 130.0 + lift * 38.0 - off * 25.0
+        opacity: phase(t, a, a + 8) * (1.0 - off)
+    }
+}
+
+// All short plates sit at native resolution at rest. This is one continuous
+// camera gate: a spring in the mount absorbs the force of each switch.
+priv fn plate(mut s: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, slot: u32, y: f32, z: f32, alpha: f32) {
+    if alpha < 0.001 { return }
+    let height: f32 = if slot == 1 { 504.0 } else if slot == 4 { 254.0 } else { 204.0 }
+    let rect = ui.Rect.new(480.0 - 340.0 * z, y - height * z * 0.5, 680.0 * z, height * z)
+    s.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: alpha })
+    s.surface(rect, bloodshot.gpu.Surface.sculpted(22.0 * z).lifted(1.55).rimmed(0.35), 1.0)
+    s.image(slot, rect, 1.0)
+    s.layer_end(v)
+}
+
+priv struct Show {
+    priv left: Fold
+    priv right: Fold
+    priv letters: Vec<Key>
+    priv app: Prompt
+    priv folder: Prompt
+    priv save: Prompt
+    priv name: Prompt
+    priv recall: Prompt
+    priv open: Prompt
+    priv brand: Line
+    priv credit: Line
+}
+
+priv fn Show.intro(r: Show, mut s: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
+    // The tip catches and recovers. During the handoff both the flying V and
+    // the captured mark at (74,66) travel on the same moving registration.
+    let leave = travel(t, 116, 134)
+    let scale = 0.85 * travel(t, 43, 81) - leave * 0.28
+    let y = 270.0 - leave * 65.0
+    if t < frame(75) {
+        let flight = 1.0 - arrive(t, 0, 42)
+        let catch = press(t, 28)
+        let draw = travel(t, 43, 64)
+        let recoil = travel(t, 33, 44) * (1.0 - draw)
+        let x = 480.0 - 303.0 * scale + recoil * 9.0
+        let cy = y - 219.0 * scale - flight * 87.0 + recoil * 8.0
+        let w = mix(174.0 + 562.0 * flight - catch * 6.0 + recoil * 13.0, 30.0 * scale, draw)
+        r.left.draw(mut s, x, cy, w, 1.0 - travel(t, 0, 25))
+        r.right.draw(mut s, x, cy, w, 1.0 - travel(t, 3, 30))
+    }
+    plate(mut s, mut v, 1u32, y, scale, phase(t, 64, 75) * (1.0 - leave))
+}
+
+priv fn Show.collect(r: Show, mut s: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
+    if t >= frame(185) && t < frame(287) {
+        let incoming = 1.0 - arrive(t, 185, 216)
+        let force = press(t, FIRST_TAB)
+        let away = travel(t, FIRST_TAB + 1, 287)
+        plate(mut s, mut v, 2u32, 212.0 - 64.0 * incoming + 2.0 * force - 41.0 * away,
+            1.0 - 0.14 * incoming - 0.012 * force - 0.19 * away, phase(t, 185, 195) * (1.0 - away))
+    }
+    if t >= frame(SECOND_TAB + 6) {
+        let incoming = 1.0 - arrive(t, SECOND_TAB + 6, 357)
+        let force = press(t, SAVE)
+        plate(mut s, mut v, 3u32, 212.0 - 40.0 * incoming + 2.0 * force,
+            1.0 - 0.12 * incoming - 0.012 * force, phase(t, SECOND_TAB + 6, 337))
+    }
+    if t < frame(235) {
+        query(r.letters, mut s, mut v, t)
+    } else if t < frame(285) {
+        r.app.draw(mut s, mut v, t, "app", FIRST_TAB, prompt_pose(t, 235, 285))
+    } else if t < frame(382) {
+        let pose = prompt_pose(t, 285, 382)
+        let focus = 1.0 - travel(t, 315, 343)
+        let z = pose.sx + 0.28 * focus
+        r.folder.draw(mut s, mut v, t, "folder", SECOND_TAB, bloodshot.gpu.LayerTransform {
+            ty: pose.ty - 130.0 * focus, sx: z, sy: z, ..pose
+        })
+    }
+}
+
+priv fn Show.workspace(r: Show, mut s: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
+    if t >= frame(SAVE) && t < frame(574) {
+        let off = travel(t, CONFIRM + 1, 574)
+        let hit = press(t, SAVE) + press(t, CONFIRM)
+        let growth = 1.0 - arrive(t, SAVE, SAVE + 27)
+        plate(mut s, mut v, 4u32, 220.0 + 2.0 * hit + 17.0 * growth - 52.0 * off,
+            1.0 - 0.012 * hit - 0.20 * off, 1.0 - off)
+    }
+    if t < frame(468) {
+        r.save.draw(mut s, mut v, t, "save", SAVE, prompt_pose(t, 382, 468))
+    } else if t < frame(573) {
+        r.name.draw(mut s, mut v, t, "name", CONFIRM, prompt_pose(t, 468, 573))
+    }
+}
+
+priv fn Show.returning(r: Show, mut s: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
+    if t >= frame(630) {
+        let enter = 1.0 - arrive(t, 630, 661)
+        let leave = travel(t, OPEN + 2, 756)
+        let force = press(t, OPEN)
+        plate(mut s, mut v, 5u32, 212.0 - 62.0 * enter + 2.0 * force + leave * 29.0,
+            1.0 - 0.17 * enter - 0.012 * force - 0.34 * leave, phase(t, 630, 640) * (1.0 - leave))
+    }
+    if t < frame(673) {
+        let enter = 1.0 - arrive(t, 572, 596)
+        let settle = travel(t, 618, 650)
+        let exit = travel(t, 660, 673)
+        let z = 1.38 - enter * 0.41 - settle * 0.63 - exit * 0.03
+        r.recall.draw(mut s, mut v, t, "recall", 611, bloodshot.gpu.LayerTransform {
+            anchor_x: 480.0, anchor_y: 270.0, ty: enter * 80.0 + settle * 130.0 - exit * 28.0
+            sx: z, sy: z, opacity: phase(t, 572, 581) * (1.0 - exit)
+        })
+    } else if t < frame(752) {
+        r.open.draw(mut s, mut v, t, "open", OPEN, prompt_pose(t, 673, 752))
+    }
+}
+
+priv fn Show.close(r: Show, mut s: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
+    let sweep = 1.0 - arrive(t, 750, 808)
+    let spread = 1.0 - travel(t, 750, 792)
+    let reveal = travel(t, 782, 820)
+    let x = 480.0 - (r.brand.width + 18.0) * 0.5 * reveal
+    let y = 270.0 - 24.0 * reveal - 102.0 * sweep
+    let w = 165.0 + 960.0 * sweep - 63.0 * reveal
+    s.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: phase(t, 750, 760) })
+    r.left.draw(mut s, x, y, w, spread)
+    r.right.draw(mut s, x, y, w, spread)
+    s.layer_end(v)
+    if t >= frame(795) {
+        let appear = arrive(t, 795, 833)
+        s.layer_begin(v, bloodshot.gpu.LayerTransform { tx: 45.0 * (1.0 - appear), opacity: phase(t, 795, 810) })
+        r.brand.draw(mut s, mut v, "wordmark", 540.0, 246.0)
+        s.layer_end(v)
+    }
+    if t >= frame(815) {
+        let up = arrive(t, 815, 849)
+        s.layer_begin(v, bloodshot.gpu.LayerTransform { ty: 14.0 * (1.0 - up), opacity: phase(t, 815, 835) })
+        r.credit.draw(mut s, mut v, "credit", 480.0, 332.0)
+        s.layer_end(v)
+    }
+}
+
+impl bloodshot.Painter for Show {
+    fn draw(r: Show, sample: bloodshot.Sample, mut s: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let t = sample.t_ns
+        let style = v.style(ui.Style { bg: .Some(GROUND) })
+        v.stack("root", ui.Box { style, w: .Fill, h: .Fill }) { mut v =>
+            s.set_cinema_grade(bloodshot.gpu.CinemaGrade { vignette: 0.15, grain: 0.007 })
+            backdrop(mut s, t)
+            if t < frame(134) { r.intro(mut s, mut v, t) }
+            if t >= frame(132) && t < frame(SAVE) { r.collect(mut s, mut v, t) }
+            if t >= frame(382) && t < frame(574) { r.workspace(mut s, mut v, t) }
+            if t >= frame(572) && t < frame(756) { r.returning(mut s, mut v, t) }
+            if t >= frame(750) { r.close(mut s, mut v, t) }
+        }
+    }
+}
+
+priv fn scene() -> bloodshot.Scene<Show> needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Fold")
+    seq.seek(frame(64))
+    let _ = seq.beat("Palette")
+    seq.seek(frame(132))
+    let _ = seq.beat("Type")
+    seq.seek(frame(185))
+    let _ = seq.beat("TextEdit")
+    seq.seek(frame(FIRST_TAB))
+    let _ = seq.beat("Collect app")
+    seq.seek(frame(SECOND_TAB))
+    let _ = seq.beat("Collect folder")
+    seq.seek(frame(SAVE))
+    let _ = seq.beat("Name workspace")
+    seq.seek(frame(CONFIRM))
+    let _ = seq.beat("Deep work")
+    seq.seek(frame(630))
+    let _ = seq.beat("Recall")
+    seq.seek(frame(OPEN))
+    let _ = seq.beat("Open both")
+    seq.seek(frame(828))
+    let _ = seq.beat("Vena")
+    seq.seek(frame(END))
+    let rig = Show {
+        left: Fold.left(), right: Fold.right()
+        letters: [Key.new("T", 72.0, 33.0), Key.new("X", 72.0, 33.0), Key.new("E", 72.0, 33.0), Key.new("D", 72.0, 33.0)]
+        app: Prompt.new([Key.new("Tab", 103.0, 27.0)], "Add TextEdit", 33.0)
+        folder: Prompt.new([Key.new("Tab", 103.0, 27.0)], "Add Downloads", 33.0)
+        save: Prompt.new([Key.new("⌘", 72.0, 33.0), Key.new("S", 72.0, 33.0)], "Save workspace", 33.0)
+        name: Prompt.new([Key.new("↩", 88.0, 35.0)], "Save “Deep work”", 33.0)
+        recall: Prompt.new([Key.new("@", 76.0, 36.0)], "Deep work", 51.0)
+        open: Prompt.new([Key.new("↩", 88.0, 35.0)], "Open both", 33.0)
+        brand: Line.new("Vena", 110.0, ui.FACE_SEMIBOLD, WHITE)
+        credit: Line.new("Built in Blood", 22.0, ui.FACE_MEDIUM, ui.Color.from_rgb(0xffb293u32, 1.0))
+    }
+    bloodshot.Scene<Show> {
+        title: "Vena", duration_ns: frame(END), tl: seq.compile_timeline()?, rig
+        spec: bloodshot.CanvasSpec { shutter_samples: bloodshot.SubSamples(8u8), ..bloodshot.CanvasSpec.hd1080p60() }
+        cuts: [frame(SAVE)]
+        images: [
+            bloodshot.ImageSpec { slot: 1u32, path: "assets/vena/home.png" }
+            bloodshot.ImageSpec { slot: 2u32, path: "assets/vena/match.png" }
+            bloodshot.ImageSpec { slot: 3u32, path: "assets/vena/staged.png" }
+            bloodshot.ImageSpec { slot: 4u32, path: "assets/vena/name.png" }
+            bloodshot.ImageSpec { slot: 5u32, path: "assets/vena/saved.png" }
+        ]
+        auto_glide: true, audio: []
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try { bloodshot.run_cli(scene()?) } catch {
+            e => { std.sys.Stdio.eprintln("Vena: ${e.detail}"); 1u8 }
+        }
+    }
+}
