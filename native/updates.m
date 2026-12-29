@@ -18,6 +18,10 @@ void addUpdateMenuItem(NSMenu *menu) {
     item.target = controller;
 }
 
+BOOL updateSessionInProgress(void) {
+    return controller.updater.sessionInProgress;
+}
+
 NSButton *updateButton(void) {
     NSButton *button = [NSButton buttonWithTitle:checkTitle target:controller action:@selector(checkForUpdates:)];
     if (controller) {

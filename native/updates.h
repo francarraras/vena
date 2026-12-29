@@ -3,3 +3,4 @@
 
 void addUpdateMenuItem(NSMenu *menu);
 NSButton *updateButton(void);
+BOOL updateSessionInProgress(void);

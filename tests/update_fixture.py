@@ -1,7 +1,9 @@
 """After make check: /usr/bin/python3 tests/update_fixture.py
 
 Open the printed .app with Launch Services. In another terminal, change the
-mode file before each manual check. Quit the clone before stopping this server.
+mode file before each manual check. In slow mode, close Settings and dismiss the
+launcher during download. The update window must stay visible through relaunch.
+Quit the clone before stopping this server.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -13,6 +15,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.parse import urlsplit
 
 
@@ -96,7 +99,7 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
     update = feed(archive.name)
     feeds = {'empty': feed(), 'tampered': update.replace(b'Vena QA', b'Vena XX'),
              'wrong-id': feed(archive.name, identifier + '.other'),
-             'corrupt': feed('corrupt.zip'), 'update': update}
+             'corrupt': feed('corrupt.zip'), 'slow': feed('slow.zip'), 'update': update}
     seed.unlink()
     return app, feeds
 
@@ -124,7 +127,7 @@ def serve(root):
                 data = feeds[selected]
                 self.headers_for('application/xml', len(data))
                 self.wfile.write(data)
-            elif path in ('/' + archive.name, '/corrupt.zip'):
+            elif path in ('/' + archive.name, '/corrupt.zip', '/slow.zip'):
                 self.headers_for('application/zip', archive.stat().st_size)
                 with archive.open('rb') as stream:
                     if path == '/corrupt.zip':
@@ -132,6 +135,10 @@ def serve(root):
                         header = bytearray(stream.read(11))
                         header[10] ^= 1
                         self.wfile.write(header)
+                    elif path == '/slow.zip':
+                        # Leave time to close other windows during a real transfer.
+                        self.wfile.write(stream.read(65536))
+                        time.sleep(6)
                     shutil.copyfileobj(stream, self.wfile)
             else:
                 self.send_error(404)
