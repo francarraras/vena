@@ -4,7 +4,7 @@ A keyboard launcher for Apple silicon Macs. Stack apps, files and folders as you
 
 ![Vena showing a Stack while you keep searching](Preview.png)
 
-[Home screen](Home.png) · [Watch the workspace demo](demo/Vena.mp4) (15.5 seconds, silent, filmed in Vena 0.2)
+[Home screen](Home.png) · [Watch Orbit, Accelerate and Eclipse switch mid-search](demo/Vena.mp4) (16.5 seconds, silent)
 
 ## Try it in a minute
 
@@ -95,7 +95,9 @@ On the signing Mac, keep Sparkle’s `org.blood-lab.vena` signing key in the log
 
 ## Rebuild the demo (optional)
 
-The [Bloodshot scene](demo/bloodshot/src/examples/flagship/vena.blood) and [five native captures](demo/bloodshot/assets/vena/) are separate from the app. To render the original Vena 0.2 film, start in the Vena repo with FFmpeg installed:
+The film shows the same selection and stack in all three themes, then follows `t` → `tx` → `txe` → `txed`. The **2.3 ms** figure comes from the first Apple M4 Max run without image capture: 40 field edits through AppKit’s `displayIfNeeded` (median 2.29 ms, p95 6.35 ms). Two repeat runs had medians of 2.86 and 3.01 ms. These are app timings, not display refresh or app launch. The film sets the typing rhythm separately.
+
+The [Bloodshot scene](demo/bloodshot/src/examples/flagship/vena.blood), [native captures and sky shader](demo/bloodshot/assets/vena/) stay out of the app. To render on Apple silicon with Metal and FFmpeg, start in the Vena repo:
 
 ```sh
 git clone https://github.com/anomalyco/bloodshot.git ../bloodshot-vena
@@ -106,5 +108,7 @@ cd ../bloodshot-vena
 ./scripts/bloodshot verify vena
 ./scripts/bloodshot render vena target/Vena.mp4 --backend ffmpeg
 ```
+
+To refresh the artwork before copying the scene, run `make target/VenaQA` and `VENA_CAPTURES="$PWD/target/plates" sh tests/ui-check.sh run` from the Vena repo on a 2× display. Review the images for personal paths and app names. Replace just the film’s captures with `cp target/plates/{home,mark,stack,stack-accelerate,stack-eclipse,type-t,type-tx,type-txe,type-txed}.png demo/bloodshot/assets/vena/`. Run `sh tests/ui-check.sh run` without `VENA_CAPTURES` for timing.
 
 [MIT license](LICENSE). Vena is independent of Anomaly and Raycast.
