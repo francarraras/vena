@@ -1,4 +1,5 @@
 #import "panel.h"
+#import "shortcut.h"
 #import <sys/file.h>
 #import <sys/stat.h>
 #import <errno.h>
@@ -162,7 +163,7 @@ uint64_t vena_read(const uint8_t *p, size_t n, const uint8_t *v, size_t m) {
         id value;
         if ([op isEqual:@"event"]) value = nextEvent();
         else if ([op isEqual:@"home"]) value = NSHomeDirectory();
-        else if ([op isEqual:@"shortcut"]) value = currentKey();
+        else if ([op isEqual:@"prepare-shortcut"]) value = prepareShortcut(arg) ?: @"";
         else if ([op isEqual:@"type"]) value = kindOf(arg);
         else if ([op isEqual:@"apps"]) {
             if (initialApps) {
@@ -229,7 +230,8 @@ uint64_t vena_run(const uint8_t *p, size_t n, const uint8_t *v, size_t m) {
             dispatch_group_wait(ready, DISPATCH_TIME_FOREVER);
             return opened;
         }
-        else if ([op isEqual:@"bind"]) return bindKey(arg);
+        else if ([op isEqual:@"commit-shortcut"]) finishShortcut(YES);
+        else if ([op isEqual:@"cancel-shortcut"]) finishShortcut(NO);
         else if ([op isEqual:@"hide"]) dismissPanel();
         else if ([op isEqual:@"spotlight"]) return findFiles(arg);
         else if ([op isEqual:@"directory"]) readDirectory(arg);

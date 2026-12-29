@@ -40,7 +40,7 @@ priv fn commands(paused: bool) -> Vec<Item> {
         command("Search Files", "files", "doc.text.magnifyingglass"),
         command("New Workspace", "new", "square.stack.3d.up.fill"),
         command("Keyboard Shortcuts", "help", "keyboard"),
-        command("Change Global Shortcut", "shortcut", "command"),
+        command("Vena Settings: Change Global Shortcut", "shortcut", "gearshape"),
         command("Refresh Applications", "refresh", "arrow.clockwise"),
         command(if paused { "Resume Recent Launches" } else { "Pause Recent Launches" }, "history", "clock"),
         command("Clear Recent Launches", "clear", "clock.arrow.circlepath"),

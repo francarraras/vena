@@ -2,8 +2,11 @@
 // frame, then send the next input to this panel, never to the system keyboard.
 #define vena_present renderPage
 #import "../native/panel.m"
-#undef vena_present
-#import <mach/mach_time.h>
+ #undef vena_present
+ #import <IOKit/hidsystem/ev_keymap.h>
+ #import <mach/mach_time.h>
+#import <sys/file.h>
+#import <unistd.h>
 
 static uint64_t start, typedAt, recallAt;
 static NSMutableArray<NSNumber *> *latencies;
@@ -24,10 +27,13 @@ static void check(BOOL ok, NSString *message) {
     exit(2);
 }
 
+static NSEvent *testKeyEvent(NSWindow *window, unsigned short code, NSString *chars, NSEventModifierFlags mods) {
+    return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:mods
+        timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
+        characters:chars charactersIgnoringModifiers:chars isARepeat:NO keyCode:code];
+}
 static void key(unsigned short code, NSString *chars, NSEventModifierFlags mods) {
-    [panel sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:mods
-        timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:panel.windowNumber context:nil
-        characters:chars charactersIgnoringModifiers:chars isARepeat:NO keyCode:code]];
+    [panel sendEvent:testKeyEvent(panel, code, chars, mods)];
 }
 static void enterKey(void) { key(kVK_Return, @"\r", 0); }
 static void escapeKey(void) { key(kVK_Escape, @"\033", 0); }
@@ -60,6 +66,179 @@ static NSButton *stackButton(NSString *title) {
     }
     check(NO, @"missing stack control");
     return nil;
+}
+
+static NSView *findSetting(NSView *view, NSString *identifier) {
+    if ([view.identifier isEqual:identifier]) return view;
+    for (NSView *child in view.subviews) {
+        NSView *match = findSetting(child, identifier);
+        if (match) return match;
+    }
+    return nil;
+}
+
+static NSControl *setting(NSString *identifier) {
+    NSView *view = findSetting(settings.contentView, identifier);
+    check(settings.visible && !panel.visible && [view isKindOfClass:NSControl.class] && !view.hiddenOrHasHiddenAncestor,
+          [@"expected visible setting: " stringByAppendingString:identifier]);
+    return (NSControl *)view;
+}
+
+static void recordKey(NSEvent *event) {
+    [setting(@"record") performClick:nil];
+    [settings sendEvent:event];
+}
+
+static EventHotKeyRef reserveKey(UInt32 code, UInt32 modifiers) {
+    EventHotKeyRef ref = NULL;
+    EventHotKeyID identifier = { 'VnQA', code };
+    return RegisterEventHotKey(code, modifiers, identifier, GetApplicationEventTarget(),
+                               kEventHotKeyExclusive, &ref) == noErr ? ref : NULL;
+}
+
+// Spotlight or another service may own Command-Space even if Carbon accepts it.
+static BOOL systemUsesKey(UInt32 code, UInt32 modifiers) {
+    CFArrayRef keys = NULL;
+    check(CopySymbolicHotKeys(&keys) == noErr, @"read system shortcuts");
+    for (NSDictionary *key in CFBridgingRelease(keys)) {
+        if ([key[(__bridge NSString *)kHISymbolicHotKeyEnabled] boolValue] &&
+            [key[(__bridge NSString *)kHISymbolicHotKeyCode] unsignedIntValue] == code &&
+            [key[(__bridge NSString *)kHISymbolicHotKeyModifiers] unsignedIntValue] == modifiers) return YES;
+    }
+    return NO;
+}
+
+static BOOL availableKey(UInt32 code, UInt32 modifiers) {
+    if (systemUsesKey(code, modifiers)) return NO;
+    EventHotKeyRef ref = reserveKey(code, modifiers);
+    if (!ref) return NO;
+    check(UnregisterEventHotKey(ref) == noErr, @"release availability probe");
+    return YES;
+}
+
+static const UInt32 customMods = cmdKey | controlKey | optionKey;
+
+static NSEvent *unusedChord(void) {
+    const unsigned short codes[] = { kVK_ANSI_J, kVK_ANSI_K, kVK_ANSI_L, kVK_ANSI_U, kVK_ANSI_I, kVK_ANSI_O };
+    NSString *letters = @"jkluio";
+    for (NSUInteger i = 0; i < letters.length; i++) {
+        if (availableKey(codes[i], customMods)) {
+            return testKeyEvent(settings, codes[i], [letters substringWithRange:NSMakeRange(i, 1)],
+                           NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption);
+        }
+    }
+    check(NO, @"need two free custom shortcuts");
+    return nil;
+}
+
+static void checkBinding(NSString *expected, UInt32 code, UInt32 modifiers) {
+    NSString *root = NSProcessInfo.processInfo.environment[@"VENA_HOME"];
+    NSData *data = [NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:@"library.json"]];
+    NSDictionary *library = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    check([currentKey() isEqual:expected] && [setting(@"active").stringValue isEqual:shortcutName(expected)] &&
+          [library[@"shortcut"] isEqual:expected], @"active and saved shortcut agree with the selection");
+    check(!availableKey(code, modifiers), @"working shortcut is still registered");
+}
+
+static void checkConflict(NSEvent *working, NSString *rejected) {
+    NSString *notice = setting(@"notice").stringValue;
+    check([notice containsString:shortcutTitle(rejected)] &&
+          ([notice containsString:@"isn’t available"] || [notice containsString:@"macOS uses"]), @"identify the unavailable shortcut");
+    checkBinding(recordedShortcut(working), working.keyCode, customMods);
+}
+
+static void recordCommandSpace(NSEventModifierFlags side) {
+    NSEvent *event = testKeyEvent(settings, kVK_Space, @" ", NSEventModifierFlagCommand | side);
+    check([recordedShortcut(event) isEqual:@"command"], @"both Command keys map to the Command-Space preset");
+    recordKey(event);
+}
+
+static void checkCommand(BOOL available, NSEvent *previous) {
+    if (available) checkBinding(@"command", kVK_Space, cmdKey);
+    else checkConflict(previous, @"command");
+}
+
+static void checkReturnToSearch(void) {
+    check(!settings.visible && panel.visible && field.currentEditor && [field.stringValue isEqual:@"Downloads"] &&
+          [page[@"count"] intValue] == 1 && stackButton(@"TextEdit"), @"Done restores search and the staged app");
+}
+
+static BOOL driveSettings(void) {
+    static NSUInteger phase;
+    static NSEvent *first, *second, *systemKey;
+    static EventHotKeyRef occupied;
+    static int directory;
+    static CGFloat topEdge;
+    static BOOL commandAvailable;
+    switch (phase++) {
+        case 0: key(kVK_ANSI_Comma, @",", NSEventModifierFlagCommand); break;
+        case 1: {
+            NSString *before = currentKey();
+            topEdge = NSMaxY(settings.frame);
+            recordKey(testKeyEvent(settings, kVK_ANSI_B, @"b", 0));
+            check(settings.recording && NSMaxY(settings.frame) == topEdge && !events.count, @"invalid chord keeps the choices still and continues recording");
+            [settings sendEvent:testKeyEvent(settings, kVK_Escape, @"\033", 0)];
+            check(!events.count && [currentKey() isEqual:before] && [setting(@"active").stringValue isEqual:shortcutName(before)],
+                  @"Escape cancels recording without closing settings");
+            [settings sendEvent:testKeyEvent(settings, kVK_ANSI_W, @"W", NSEventModifierFlagCommand | NSEventModifierFlagCapsLock)];
+            break;
+        }
+        case 2:
+            checkReturnToSearch();
+            check(gear.window == panel && !gear.hiddenOrHasHiddenAncestor && gear.enabled, @"accessible settings button");
+            [gear performClick:nil]; break;
+        case 3:
+            first = unusedChord();
+            recordKey(first); break;
+        case 4: {
+            checkBinding(recordedShortcut(first), first.keyCode, customMods);
+            second = unusedChord();
+            NSString *root = NSProcessInfo.processInfo.environment[@"VENA_HOME"];
+            directory = open(root.fileSystemRepresentation, O_RDONLY | O_DIRECTORY);
+            check(directory >= 0 && flock(directory, LOCK_EX | LOCK_NB) == 0, @"hold the library for a concurrent writer");
+            recordKey(second); break;
+        }
+        case 5:
+            close(directory);
+            check([setting(@"notice").stringValue containsString:@"busy"], @"explain why the shortcut could not be saved");
+            checkBinding(recordedShortcut(first), first.keyCode, customMods);
+            occupied = reserveKey(second.keyCode, customMods);
+            check(occupied != NULL, @"failed save released the provisional shortcut");
+            recordKey(second); break;
+        case 6:
+            checkConflict(first, recordedShortcut(second));
+            check(UnregisterEventHotKey(occupied) == noErr, @"release conflicting shortcut");
+            if (systemUsesKey(kVK_Space, cmdKey | shiftKey))
+                systemKey = testKeyEvent(settings, kVK_Space, @" ", NSEventModifierFlagCommand | NSEventModifierFlagShift);
+            else if (systemUsesKey(kVK_Space, cmdKey | controlKey))
+                systemKey = testKeyEvent(settings, kVK_Space, @" ", NSEventModifierFlagCommand | NSEventModifierFlagControl);
+            if (systemKey) { recordKey(systemKey); break; }
+            phase++; // Neither system shortcut is enabled on this Mac.
+            [[fallthrough]];
+        case 7:
+            if (systemKey) {
+                checkConflict(first, recordedShortcut(systemKey));
+                check([setting(@"notice").stringValue containsString:@"Keyboard Shortcuts"], @"show where to change the macOS shortcut");
+            }
+            commandAvailable = availableKey(kVK_Space, cmdKey);
+            [setting(@"command") performClick:nil]; break;
+        // Start each recording from a different working binding, even if Command-Space is taken.
+        case 8: checkCommand(commandAvailable, first); recordKey(second); break;
+        case 9:
+            checkBinding(recordedShortcut(second), second.keyCode, customMods);
+            recordCommandSpace(NX_DEVICELCMDKEYMASK); break;
+        case 10: checkCommand(commandAvailable, second); recordKey(first); break;
+        case 11:
+            checkBinding(recordedShortcut(first), first.keyCode, customMods);
+            recordCommandSpace(NX_DEVICERCMDKEYMASK); break;
+        case 12:
+            checkCommand(commandAvailable, first);
+            fprintf(stderr, "Settings: both Command keys, rollback, conflicts (macOS: %s), ⌘ Space %s\n",
+                    systemKey ? "tested" : "not configured", commandAvailable ? "active" : "already in use");
+            [setting(@"done") performClick:nil]; break;
+        default: checkReturnToSearch(); return NO;
+    }
+    return YES;
 }
 
 static void launchStack(void) {
@@ -101,6 +280,7 @@ static void drive(void) {
         }
         return;
     }
+    if (step == 60 && driveSettings()) return;
     if (rows.count) {
         VenaCell *cell = [table viewAtColumn:0 row:table.selectedRow makeIfNecessary:NO];
         check(cell && [cell.name.stringValue isEqual:rows[table.selectedRow][@"title"]], @"selected result actually displayed");
