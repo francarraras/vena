@@ -1,0 +1,115 @@
+namespace vena
+
+@derive(std.Json)
+priv struct Item {
+    priv title: str
+    priv kind: str
+    priv target: str
+    priv symbol: str = ""
+    priv note: str = ""
+    priv alias: str = ""
+    priv pinned: bool = false
+    priv staged: bool = false
+}
+
+priv fn local_item(item: Item) -> bool {
+    item.kind == "app" || item.kind == "folder" || item.kind == "file"
+}
+
+priv fn location_item(loc: Location) -> Item {
+    Item { title: loc.title.clone(), kind: loc.kind.clone(), target: loc.target.clone() }
+}
+
+priv fn from_path(path: str) -> Item needs { Mac } {
+    let kind = request("type", path)
+    let name = std.path.file_name(path) ?? path.clone()
+    let title = if kind == "app" { std.text.strip_suffix(name, ".app") ?? name } else { name }
+    Item { title, kind: if kind.is_empty() { "file" } else { kind }, target: path.clone() }
+}
+
+priv fn command(title: str, target: str, symbol: str) -> Item {
+    Item { title: title.clone(), kind: "command", target: target.clone(), symbol: symbol.clone() }
+}
+
+priv fn setting(title: str, pane: str, symbol: str) -> Item {
+    Item { title: title.clone(), kind: "setting", target: "x-apple.systempreferences:$pane", symbol: symbol.clone() }
+}
+
+priv fn commands() -> Vec<Item> {
+    [
+        command("Search Files", "files", "doc.text.magnifyingglass"),
+        command("New Workspace", "new", "square.stack.3d.up.fill"),
+        command("Keyboard Shortcuts", "help", "keyboard"),
+        command("Change Global Shortcut", "shortcut", "command"),
+        command("Refresh Applications", "refresh", "arrow.clockwise"),
+        command("Clear Recent Launches", "clear", "clock.arrow.circlepath"),
+        command("Quit Vena", "quit", "power"),
+        setting("Displays", "com.apple.Displays-Settings.extension", "display"),
+        setting("Sound", "com.apple.Sound-Settings.extension", "speaker.wave.2.fill"),
+        setting("Wi-Fi", "com.apple.wifi-settings-extension", "wifi"),
+        setting("Bluetooth", "com.apple.BluetoothSettings", "antenna.radiowaves.left.and.right"),
+        setting("Keyboard", "com.apple.Keyboard-Settings.extension", "keyboard"),
+        setting("Trackpad", "com.apple.Trackpad-Settings.extension", "hand.point.up.left.fill"),
+        setting("Battery", "com.apple.Battery-Settings.extension", "battery.75percent"),
+        setting("Network", "com.apple.Network-Settings.extension", "network"),
+        setting("Notifications", "com.apple.Notifications-Settings.extension", "bell.fill"),
+        setting("Privacy & Security", "com.apple.settings.PrivacySecurity.extension", "hand.raised.fill"),
+        setting("Accessibility", "com.apple.Accessibility-Settings.extension", "accessibility"),
+        setting("Appearance", "com.apple.Appearance-Settings.extension", "circle.lefthalf.filled"),
+        setting("Wallpaper", "com.apple.Wallpaper-Settings.extension", "photo"),
+        setting("Desktop & Dock", "com.apple.Desktop-Settings.extension", "dock.rectangle")
+    ]
+}
+
+priv struct Candidate {
+    priv item: Item
+    priv lower: str
+    priv initials: str
+    priv boost: i64
+}
+
+priv fn initials(title: str) -> str {
+    let out = ""
+    let start = true
+    let was_lower = false
+    for c in title.chars() {
+        let word = c >= 128 || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if word && (start || (was_lower && c >= 'A' && c <= 'Z')) { std.text.push_scalar(mut out, c) }
+        was_lower = c >= 'a' && c <= 'z'
+        start = !word
+    }
+    std.text.lower(out)
+}
+
+priv fn candidate(move item: Item, lib: Library) -> Candidate {
+    item.alias = alias_for(lib, item.target)
+    item.pinned = lib.pins.contains(item.target)
+    let boost: i64 = if item.pinned { 120 } else { 0 }
+    for i in 0..lib.recent.len() {
+        if lib.recent[i] == item.target { boost += 30 + i.to_i64() * 3 }
+    }
+    let lower = std.text.lower(item.title)
+    let letters = initials(item.title)
+    Candidate { item, lower, initials: letters, boost }
+}
+
+priv fn catalog(apps: Vec<Location>, lib: Library) -> Vec<Candidate> needs { Mac } {
+    let out: Vec<Candidate> = []
+    let seen: Set<str> = []
+    for a in apps {
+        if seen.insert(a.target.clone()) { out.push(candidate(location_item(a), lib)) }
+    }
+    for path in lib.pins {
+        if path.starts_with("/") && seen.insert(path.clone()) { out.push(candidate(from_path(path), lib)) }
+    }
+    for a in lib.aliases {
+        if a.target.starts_with("/") && seen.insert(a.target.clone()) { out.push(candidate(from_path(a.target), lib)) }
+    }
+    for s in lib.spaces {
+        let count = s.paths.len()
+        let note = if count == 1 { "1 item" } else { "$count items" }
+        out.push(candidate(Item { title: s.name.clone(), kind: "workspace", target: "@${s.name}", symbol: "square.stack.3d.up.fill", note }, lib))
+    }
+    for item in move commands() { out.push(candidate(item, lib)) }
+    out
+}

@@ -1,0 +1,124 @@
+namespace vena
+
+@derive(Copy)
+priv struct Hit { priv index: u64, priv score: i64 }
+
+// A preference can break ties, but cannot beat an exact name or steal an alias.
+priv fn score(c: Candidate, key: str) -> i64 {
+    if !c.item.alias.is_empty() && c.item.alias == key { return 10000 }
+    if c.lower == key { return 9000 + c.boost }
+    let length = std.num.min(100, c.lower.len()).to_i64()
+    if c.lower.starts_with(key) { return 8000 - length + c.boost }
+    if key.len() > 1 && c.initials == key { return 7900 - length + c.boost }
+    if !c.item.alias.is_empty() && c.item.alias.starts_with(key) { return 7500 + c.boost }
+    if (try c.lower.find(key)).ok() is .Some(at) {
+        let boundary: i64 = if at > 0 && c.lower.byte(at - 1) == ' ' { 300 } else { 0 }
+        return 6800 + boundary - length - std.num.min(at, 120).to_i64() + c.boost
+    }
+    if key.len() < 2 || key.len() > c.lower.len() { return 0 }
+    // Compare Unicode scalars, never disjoint bytes of different UTF-8 characters.
+    let chars = c.lower.chars()
+    let gaps: i64 = 0
+    let run: i64 = 0
+    let points: i64 = 0
+    let boundary = true
+    for wanted in key.chars() {
+        let found = false
+        while chars.next() is .Some(ch) {
+            if ch == wanted {
+                if boundary { points += 40 }
+                run += 1
+                points += std.num.min(run, 6) * 3
+                found = true
+                boundary = false
+                break
+            }
+            run = 0
+            gaps += 1
+            boundary = ch == ' ' || ch == '-' || ch == '.' || ch == '_'
+        }
+        if !found { return 0 }
+    }
+    4000 + std.num.min(points, 900) - std.num.min(gaps, 500) * 3 - length + c.boost
+}
+
+priv fn suggested(c: Candidate) -> i64 {
+    if c.item.pinned { return 500 + c.boost }
+    if c.boost > 0 { return 300 + c.boost }
+    if c.item.kind == "workspace" { return 250 }
+    if c.item.kind == "app" {
+        return match c.lower {
+            "finder" => 100
+            "safari" => 90
+            "terminal" => 70
+            "system settings" => 50
+            _ => 0
+        }
+    }
+    if c.item.kind == "folder" && c.lower == "downloads" { return 80 }
+    match c.item.target {
+        "files" => 60
+        "new" => 40
+        "help" => 30
+        _ => 0
+    }
+}
+
+priv fn ranked(index: Vec<Candidate>, input: str, scope: str, building: bool) -> Vec<Item> {
+    let key = std.text.lower(input.trim_view())
+    let full = if scope == "apps" && !key.is_empty() { "app $key" } else { "" }
+    let hits: Vec<Hit> = []
+    for i in 0..index.len() {
+        let c = index[i]
+        if building && !local_item(c.item) { continue }
+        if scope == "commands" && c.item.kind != "command" && c.item.kind != "setting" { continue }
+        if scope == "spaces" && c.item.kind != "workspace" { continue }
+        if scope == "apps" && c.item.kind != "app" { continue }
+        let points = if !key.is_empty() { score(c, key) } else if scope == "all" { suggested(c) } else { 1 + c.boost }
+        // “app st” is both a category search and the start of “App Store”.
+        if !full.is_empty() && c.lower.starts_with(full) {
+            points = std.num.max(points, if c.lower == full { 9000 + c.boost } else { 8500 + c.boost })
+        }
+        // Spotlight can also find diacritic-insensitive hits that the local scorer misses.
+        if points > 0 || scope == "spotlight" { hits.push(Hit { index: i, score: points }) }
+    }
+    hits.sort_by { a, b => b.score.cmp(a.score).then(a.index.cmp(b.index)) }
+    let out: Vec<Item> = []
+    for i in 0..std.num.min(80, hits.len()) { out.push(index[hits[i].index].item.clone()) }
+    out
+}
+
+priv fn file_items(move found: Vec<Location>, term: str, lib: Library) -> Vec<Item> {
+    let index: Vec<Candidate> = Vec.with_capacity(found.len())
+    for loc in move found {
+        index.push(candidate(Item { title: loc.title, target: loc.target, kind: loc.kind }, lib))
+    }
+    ranked(index, term, "spotlight", false)
+}
+
+priv fn browse(input: str, lib: Library) -> Vec<Item> needs { Mac } {
+    let path = if input.starts_with("~/") { "${request("home", "")}${input[1..input.len()]}" } else { input.clone() }
+    let at = path.rfind("/") ?? 0
+    let dir = path[0..at + 1]
+    let needle = path[at + 1..path.len()]
+    let index: Vec<Candidate> = []
+    for loc in locations("browse", dir) { index.push(candidate(location_item(loc), lib)) }
+    ranked(index, needle, "files", false)
+}
+
+priv fn search(index: Vec<Candidate>, lib: Library, input: str, building: bool) -> Vec<Item> needs { Mac } {
+    let q = input.trim_start()
+    if q.starts_with("/") || q.starts_with("~/") { return browse(q, lib) }
+    if q.starts_with("@") { return ranked(index, q[1..q.len()], "spaces", building) }
+    if q.starts_with(">") { return ranked(index, q[1..q.len()], "commands", building) }
+    if q.starts_with("app ") { return ranked(index, q[4..q.len()], "apps", building) }
+    if !building {
+        for a in lib.aliases {
+            if std.text.eq_fold(a.key, q.trim_view()) { return ranked(index, q, "all", false) }
+        }
+        if calculate(q) is .Some(value) {
+            return [Item { title: value.clone(), target: value, kind: "calculator", symbol: "equal", note: "Calculator" }]
+        }
+    }
+    ranked(index, q, "all", building)
+}

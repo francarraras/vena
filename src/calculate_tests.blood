@@ -1,0 +1,62 @@
+namespace vena
+
+test "calculate respects precedence, signs and left associativity" {
+    assert calculate(" 2 + 3 * 4 ") == .Some("14")
+    assert calculate("18 / 3 / 2") == .Some("3")
+    assert calculate("-(.5 + 3.5) * -2") == .Some("8")
+    assert calculate("7 - -2") == .Some("9")
+    assert calculate("200 * 7.5%") == .Some("15")
+}
+
+test "calculate keeps decimal answers clean" {
+    assert calculate("0.1 + 0.2") == .Some("0.3")
+    assert calculate("-(4 - 4)") == .Some("0")
+    assert calculate("1 / 10000000") == .Some("0.0000001")
+    assert calculate("1 + 0.0000000000001") == .Some("1.0000000000001")
+    assert calculate("2 / 3") == .Some("0.666666666667")
+    assert calculate("1 / (0.1 + 0.2 - 0.3)").is_none()
+}
+
+test "calculate preserves integer precision and refuses overflow" {
+    assert calculate("9007199254740992 + 1") == .Some("9007199254740993")
+    assert calculate("9223372036854775807 * (1 / 9223372036854775807)") == .Some("1")
+    assert calculate("9223372036854775807 * 2").is_none()
+    assert calculate("-9223372036854775807 - 1").is_none()
+    assert calculate("9223372036854775808 + 1").is_none()
+}
+
+test "calculate converts scales and offsets in either direction" {
+    assert calculate("1 mi in km") == .Some("1.609344 km")
+    assert calculate("12 km to mi") == .Some("7.456454306848 mi")
+    assert calculate("5 kg in lb") == .Some("11.023113109244 lb")
+    assert calculate("72 f to c") == .Some("22.222222222222 °C")
+    assert calculate("2.54cm to in") == .Some("1 in")
+    assert calculate("32 F to C") == .Some("0 °C")
+    assert calculate("-40 °c in °f") == .Some("-40 °F")
+    assert calculate("1 gb to mb") == .Some("1000 MB")
+    assert calculate("1 GiB to MiB") == .Some("1024 MiB")
+    assert calculate("1 lb in oz") == .Some("16 oz")
+    assert calculate("273.15 K to °C") == .Some("0 °C")
+    assert calculate("1.5 hours IN minutes") == .Some("90 min")
+}
+
+test "calculate leaves ordinary searches and incomplete input alone" {
+    for query in [
+        "", "mail", "-12.45", "(+7)", "3d printer", "1 +", "2(3)", "1+2.3.4",
+        "1 + .", "(2+3", "2+3)", "1+2x", "1+2π", "1/(-0)", "4/(2-2)",
+    ] {
+        assert calculate(query).is_none()
+    }
+    for query in ["3 km", "3.1.5 km to mi", "3 km to kg", "3 km to mil", "3 foo to mi", "2 ft in cm now"] {
+        assert calculate(query).is_none()
+    }
+}
+
+test "calculate rejects excessive nesting and overlong queries" {
+    let nested = "1+2"
+    for _ in 0u64..40 { nested = "($nested)" }
+    assert calculate(nested).is_none()
+    let long = "1"
+    for _ in 0u64..200 { long.push("+1") }
+    assert calculate(long).is_none()
+}

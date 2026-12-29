@@ -1,0 +1,36 @@
+namespace vena
+
+// The bridge owns one response until the next request. Only the main loop calls it.
+priv extern service Mac {
+    fn read(op: [u8], arg: [u8]) -> u64 = "vena_read"
+    fn copy(mut bytes: [u8]) = "vena_copy"
+    fn run(op: [u8], arg: [u8]) -> u64 = "vena_run"
+    fn present(model: [u8]) = "vena_present"
+    fn save(path: [u8], previous: [u8], data: [u8]) -> u64 = "vena_save"
+}
+
+priv fn request(op: str, arg: str) -> str needs { Mac } {
+    let n = Mac.read(op, arg)
+    if n == 0 { return "" }
+    let bytes: Vec<u8> = Vec.filled(n, 0)
+    Mac.copy(mut bytes.items.slice_mut(0, n))
+    std.text.from_utf8(bytes) ?? ""
+}
+
+@derive(std.Json)
+priv struct Location {
+    priv title: str
+    priv kind: str
+    priv target: str
+}
+
+priv fn locations(op: str, arg: str) -> Vec<Location> needs { Mac } {
+    std.json.decode<Vec<Location>>(request(op, arg)) ?? []
+}
+
+@derive(std.Json)
+priv struct Event {
+    priv name: str
+    priv input: str
+    priv index: u64
+}

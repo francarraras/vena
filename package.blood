@@ -1,0 +1,17 @@
+Package {
+    name: "vena"
+    toolchain: "0.0.23"
+    version: "0.1.0"
+    src: "src"
+    entry: "vena.main"
+    caps: [.Fs, .Env, .Stdio]
+    test_caps: [.Fs, .Env, .Stdio]
+    ffi: Ffi {
+        symbols: ["vena_*"]
+        macos: Link {
+            c_sources: ["native/platform.m", "native/panel.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
+            frameworks: ["Foundation", "AppKit", "Carbon", "QuartzCore"]
+        }
+    }
+}

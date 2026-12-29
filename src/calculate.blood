@@ -1,0 +1,236 @@
+namespace vena
+
+// Reduced fractions keep decimal cancellation exact, including in divisors.
+// The denominator is positive and both magnitudes fit in a signed 64-bit integer.
+@derive(Copy)
+priv struct CalcNumber {
+    num: i64
+    den: i64 = 1
+}
+
+priv fn CalcNumber.gcd(a: i64, b: i64) -> i64 {
+    let x = a.abs()
+    let y = b.abs()
+    while y != 0 {
+        let r = x % y
+        x = y
+        y = r
+    }
+    x
+}
+
+priv fn CalcNumber.reduced(num: i64, den: i64) -> Option<CalcNumber> {
+    if num == std.i64.MIN || den == std.i64.MIN { return .None }
+    let divisor = CalcNumber.gcd(num, den)
+    if den < 0 { divisor = -divisor }
+    .Some(CalcNumber { num: num / divisor, den: den / divisor })
+}
+
+priv fn CalcNumber.apply(a: CalcNumber, op: u8, b: CalcNumber) -> Option<CalcNumber> {
+    if op is '+' | '-' {
+        let common = CalcNumber.gcd(a.den, b.den)
+        let left = (try a.num.checked_mul(b.den / common)).ok()?
+        let right = if op == '+' { b.num } else { -b.num }
+        let scaled = (try right.checked_mul(a.den / common)).ok()?
+        let num = (try left.checked_add(scaled)).ok()?
+        let den = (try a.den.checked_mul(b.den / common)).ok()?
+        return CalcNumber.reduced(num, den)
+    }
+    // Cancel across the product before multiplying to avoid needless overflow.
+    let num = if op == '/' { b.den } else { b.num }
+    let den = if op == '/' { b.num } else { b.den }
+    if den == 0 { return .None }
+    let x = CalcNumber.gcd(a.num, den)
+    let y = CalcNumber.gcd(a.den, num)
+    let top = (try (a.num / x).checked_mul(num / y)).ok()?
+    let bottom = (try (a.den / y).checked_mul(den / x)).ok()?
+    CalcNumber.reduced(top, bottom)
+}
+
+priv fn CalcNumber.decimal(value: CalcNumber) -> Option<str> {
+    if value.den == 1 { return .Some("${value.num}") }
+    let n = value.num.abs().to_u64()
+    let d = value.den.to_u64()
+    let remainder = n % d
+    // Keep terminating decimals exact. Round recurring ones to twelve places,
+    // extending for leading zeros when the entire answer is smaller than one.
+    let limit: u64 = 1_000_000_000_000_000_000
+    let scale = if limit % d == 0 { limit } else { 1_000_000_000_000 }
+    let ratio = d / n
+    while ratio >= 10 && scale < limit {
+        scale *= 10
+        ratio /= 10
+    }
+    let (digits, tail) = (try std.u64.div_rem_wide(remainder.mul_wide(scale), d)).ok()?
+    if tail * 2 >= d { digits += 1 }
+    let whole = n / d + digits / scale
+    digits %= scale
+    if whole == 0 && digits == 0 { return .None }
+    let answer = if value.num < 0 { "-" } else { "" }
+    answer.push_u64(whole)
+    if digits != 0 {
+        // The extra high digit pads the fraction without losing leading zeros.
+        let padded = "${scale + digits}"
+        let end = padded.len()
+        while padded.byte(end - 1) == '0' { end -= 1 }
+        answer.push(".")
+        answer.push(padded[1..end])
+    }
+    .Some(answer)
+}
+
+@derive(Copy)
+priv struct Calculator {
+    priv input: view str
+    priv at: u64 = 0
+    priv operated: bool = false
+}
+
+priv fn Calculator.skip_spaces(mut c: Calculator) {
+    while c.at < c.input.len() && std.text.is_ascii_space(c.input.byte(c.at)) { c.at += 1 }
+}
+
+priv fn Calculator.peek(mut c: Calculator) -> u8 {
+    c.skip_spaces()
+    if c.at < c.input.len() { c.input.byte(c.at) } else { '\0' }
+}
+
+priv fn Calculator.number(mut c: Calculator) -> Option<CalcNumber> {
+    let start = c.at
+    let num: i64 = 0
+    let den: i64 = 1
+    let point = false
+    while c.at < c.input.len() {
+        let ch = c.input.byte(c.at)
+        if ch == '.' && !point {
+            point = true
+        } else if std.text.is_ascii_digit(ch) {
+            num = (try num.checked_mul(10)).ok()?
+            num = (try num.checked_add((ch - '0').to_i64())).ok()?
+            if point { den = (try den.checked_mul(10)).ok()? }
+        } else { break }
+        c.at += 1
+    }
+    if start == c.at || (point && den == 1) { return .None }
+    CalcNumber.reduced(num, den)
+}
+
+priv fn Calculator.factor(mut c: Calculator, depth: u8) -> Option<CalcNumber> {
+    let sign = c.peek()
+    if sign is '+' | '-' { c.at += 1 }
+    let value = if c.peek() == '(' {
+        if depth >= 24 { return .None }
+        c.at += 1
+        let inner = c.expression(1, depth + 1)?
+        if c.peek() != ')' { return .None }
+        c.at += 1
+        inner
+    } else { c.number()? }
+    if sign == '-' { value.num = -value.num }
+    if c.peek() == '%' {
+        c.at += 1
+        c.operated = true
+        return value.apply('/', CalcNumber { num: 100 })
+    }
+    .Some(value)
+}
+
+priv fn Calculator.expression(mut c: Calculator, minimum: u8, depth: u8) -> Option<CalcNumber> {
+    let value = c.factor(depth)?
+    loop {
+        let op = c.peek()
+        let precedence: u8 = match op { '+' | '-' => 1, '*' | '/' => 2, _ => 0 }
+        if precedence < minimum { break }
+        c.at += 1
+        c.operated = true
+        // Only tighter operators belong to the right operand.
+        let rhs = c.expression(precedence + 1, depth)?
+        value = value.apply(op, rhs)?
+    }
+    .Some(value)
+}
+
+priv fn Calculator.word(mut c: Calculator) -> view str from { c } {
+    let start = c.at
+    while c.at < c.input.len() && !std.text.is_ascii_space(c.input.byte(c.at)) { c.at += 1 }
+    let end = c.at
+    c.skip_spaces()
+    c.input[start..end]
+}
+
+@derive(Copy, Eq)
+priv enum CalcDimension { Length, Mass, Time, Data, Temperature }
+
+priv struct CalcUnit {
+    priv kind: CalcDimension
+    priv label: str
+    priv scale: i64
+    priv offset: i64 = 0
+}
+
+priv fn CalcUnit.scaled(kind: CalcDimension, move label: str, scale: i64) -> CalcUnit {
+    CalcUnit { kind, label, scale }
+}
+
+priv fn calc_unit(word: str) -> Option<CalcUnit> {
+    .Some(match word.ascii_lower_str() {
+        // Exact integer scales in tenths of a millimetre, nanograms, milliseconds and bytes.
+        "mm" | "millimeter" | "millimeters" => CalcUnit.scaled(.Length, "mm", 10),
+        "cm" | "centimeter" | "centimeters" => CalcUnit.scaled(.Length, "cm", 100),
+        "m" | "meter" | "meters" | "metre" | "metres" => CalcUnit.scaled(.Length, "m", 10_000),
+        "km" | "kilometer" | "kilometers" | "kilometre" | "kilometres" => CalcUnit.scaled(.Length, "km", 10_000_000),
+        "in" | "inch" | "inches" => CalcUnit.scaled(.Length, "in", 254),
+        "ft" | "foot" | "feet" => CalcUnit.scaled(.Length, "ft", 3_048),
+        "yd" | "yard" | "yards" => CalcUnit.scaled(.Length, "yd", 9_144),
+        "mi" | "mile" | "miles" => CalcUnit.scaled(.Length, "mi", 16_093_440),
+        "mg" => CalcUnit.scaled(.Mass, "mg", 1_000_000),
+        "g" | "gram" | "grams" => CalcUnit.scaled(.Mass, "g", 1_000_000_000),
+        "kg" | "kilogram" | "kilograms" => CalcUnit.scaled(.Mass, "kg", 1_000_000_000_000),
+        "lb" | "lbs" | "pound" | "pounds" => CalcUnit.scaled(.Mass, "lb", 453_592_370_000),
+        "oz" | "ounce" | "ounces" => CalcUnit.scaled(.Mass, "oz", 28_349_523_125),
+        "ms" => CalcUnit.scaled(.Time, "ms", 1),
+        "s" | "sec" | "second" | "seconds" => CalcUnit.scaled(.Time, "s", 1_000),
+        "min" | "minute" | "minutes" => CalcUnit.scaled(.Time, "min", 60_000),
+        "h" | "hr" | "hour" | "hours" => CalcUnit.scaled(.Time, "h", 3_600_000),
+        "d" | "day" | "days" => CalcUnit.scaled(.Time, "d", 86_400_000),
+        "b" | "byte" | "bytes" => CalcUnit.scaled(.Data, "B", 1),
+        "kb" => CalcUnit.scaled(.Data, "kB", 1_000),
+        "mb" => CalcUnit.scaled(.Data, "MB", 1_000_000),
+        "gb" => CalcUnit.scaled(.Data, "GB", 1_000_000_000),
+        "tb" => CalcUnit.scaled(.Data, "TB", 1_000_000_000_000),
+        "kib" => CalcUnit.scaled(.Data, "KiB", 1_024),
+        "mib" => CalcUnit.scaled(.Data, "MiB", 1_048_576),
+        "gib" => CalcUnit.scaled(.Data, "GiB", 1_073_741_824),
+        "tib" => CalcUnit.scaled(.Data, "TiB", 1_099_511_627_776),
+        // One Celsius degree spans 900 ticks; 32 °F and 273.15 K share the Celsius origin.
+        "c" | "°c" | "celsius" => CalcUnit.scaled(.Temperature, "°C", 900),
+        "f" | "°f" | "fahrenheit" => CalcUnit { kind: .Temperature, label: "°F", scale: 500, offset: -32 * 500 },
+        "k" | "kelvin" => CalcUnit { kind: .Temperature, label: "K", scale: 900, offset: -27_315 * 9 },
+        _ => return .None,
+    })
+}
+
+priv fn calculate(input: str) -> Option<str> {
+    if input.len() > 256 { return .None }
+    let c = Calculator { input }
+    let value = c.expression(1, 0)?
+    if c.at == input.len() {
+        if !c.operated { return .None }
+        return value.decimal()
+    }
+    let source = calc_unit(c.word())?
+    let connector = c.word()
+    if !connector.eq_ignore_ascii_case("to") && !connector.eq_ignore_ascii_case("in") { return .None }
+    let target = calc_unit(c.word())?
+    if c.at != input.len() || source.kind != target.kind { return .None }
+    let scale = CalcNumber.reduced(source.scale, target.scale)?
+    let converted = value.apply('*', scale)?
+    if source.offset != target.offset {
+        let offset = CalcNumber.reduced(source.offset - target.offset, target.scale)?
+        converted = converted.apply('+', offset)?
+    }
+    let answer = converted.decimal()?
+    answer.push(" ")
+    answer.push(target.label)
+    .Some(answer)
+}

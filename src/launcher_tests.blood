@@ -1,0 +1,82 @@
+namespace vena
+
+priv fn demo_app(title: str, lib: Library) -> Candidate {
+    candidate(Item { title: title.clone(), kind: "app", target: "/$title.app" }, lib)
+}
+
+test "exact names and aliases stay above frequent pinned prefix matches" {
+    let lib = Library { pins: ["/Notes Plus.app"] }
+    remember(mut lib, "/Notes Plus.app")
+    set_alias(mut lib, "/Stickies.app", "Quick")?
+    let index: Vec<Candidate> = [demo_app("Notes Plus", lib), demo_app("Notes", lib), demo_app("Quick", lib), demo_app("Stickies", lib)]
+    assert ranked(index, "notes", "all", false)[0].title == "Notes"
+    assert ranked(index, "qUick", "all", false)[0].title == "Stickies"
+    assert ranked(index, "", "all", false)[0].title == "Notes Plus"
+}
+
+test "acronyms and subsequences preserve character order and Unicode boundaries" {
+    let lib = Library {}
+    let index: Vec<Candidate> = [demo_app("Visual Studio Code", lib), demo_app("TextEdit", lib), demo_app("Café Música", lib)]
+    assert ranked(index, "vsc", "all", false)[0].title == "Visual Studio Code"
+    assert ranked(index, "txed", "all", false)[0].title == "TextEdit"
+    assert ranked(index, "éÚ", "all", false)[0].title == "Café Música"
+    assert ranked(index, "úé", "all", false).is_empty()
+}
+
+test "app scope preserves names beginning with the scope word" {
+    let lib = Library {}
+    let index: Vec<Candidate> = [demo_app("Stocks", lib), demo_app("Stickies", lib), demo_app("App Store", lib)]
+    assert ranked(index, "st", "apps", false)[0].title == "App Store"
+}
+
+test "an exact filename beats a newer backup without dropping Spotlight's accent matches" {
+    let files: Vec<Location> = [
+        Location { title: "cafe.pdf.old", target: "/cafe.pdf.old", kind: "file" },
+        Location { title: "café.pdf", target: "/café.pdf", kind: "file" },
+        Location { title: "cafe.pdf", target: "/cafe.pdf", kind: "file" }
+    ]
+    let rows = file_items(files, "cafe.pdf", Library {})
+    assert rows[0].title == "cafe.pdf" && rows[2].title == "café.pdf"
+}
+
+test "exiting file search while composing preserves the workspace draft" {
+    provide { Mac } {
+        let s = Session { input: "file ", building: true, editing: "Morning", staged: ["/notes"] }
+        let store = Store { path: "" }
+        let _ = handle(mut s, Event { name: "back", index: 0, input: "file " }, [], mut store)?
+        assert s.input.is_empty() && s.building && s.editing == "Morning" && s.staged[0] == "/notes"
+    }
+}
+
+test "a conflicting alias keeps both old bindings; clearing removes only the requested one" {
+    let lib = Library {}
+    set_alias(mut lib, "/foo", "foo")?
+    set_alias(mut lib, "/bar", "bar")?
+    assert (try set_alias(mut lib, "/bar", "FOO")).is_err()
+    assert alias_for(lib, "/bar") == "bar"
+    set_alias(mut lib, "/bar", "")?
+    assert alias_for(lib, "/bar").is_empty()
+    assert alias_for(lib, "/foo") == "foo"
+}
+
+test "editing a workspace name preserves its alias, pin and launch rank without leaving a copy" {
+    let lib = Library { spaces: [Workspace { name: "Focus", paths: ["/notes"] }], pins: ["@Focus"] }
+    remember(mut lib, "@Focus")
+    set_alias(mut lib, "@Focus", "go")?
+    rename_space(mut lib, "Focus", "Writing")
+    assert space_index(lib, "Focus").is_none()
+    assert lib.spaces[0].name == "Writing" && lib.spaces[0].paths[0] == "/notes"
+    assert alias_for(lib, "@Writing") == "go"
+    assert lib.pins[0] == "@Writing" && lib.recent[0] == "@Writing"
+}
+
+test "removing a workspace also forgets its pin and alias but not its member's" {
+    let lib = Library { spaces: [Workspace { name: "Lab", paths: ["/foo"] }], pins: ["@Lab", "/foo"] }
+    remember(mut lib, "@Lab")
+    set_alias(mut lib, "@Lab", "work")?
+    set_alias(mut lib, "/foo", "f")?
+    forget_space(mut lib, "@Lab")
+    assert space_index(lib, "Lab").is_none() && lib.recent.is_empty()
+    assert !lib.pins.contains("@Lab") && lib.pins.contains("/foo")
+    assert alias_for(lib, "@Lab").is_empty() && alias_for(lib, "/foo") == "f"
+}

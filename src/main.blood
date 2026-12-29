@@ -1,0 +1,60 @@
+namespace vena
+
+priv const USAGE: str = "Vena — local launcher\n  Vena search QUERY\n  Vena alias PATH KEY\n  Vena workspace NAME PATH ...\n  Vena members NAME\nRun without arguments to show the palette."
+
+priv fn cli(args: Vec<str>, mut store: Store) -> str needs { Mac } fails { Problem } {
+    let op = args[0]
+    if op == "--help" || op == "-h" { return USAGE }
+    if op == "search" && args.len() >= 2 {
+        let q = std.text.join(args.slice(1, args.len()), " ")
+        if file_mode(q) {
+            let term = q[5..q.len()].trim()
+            let raw = request("files", term)
+            let found = std.json.decode<Vec<Location>>(raw) catch {
+                std.json.Bad { .. } => fail Problem { message: "Spotlight search did not complete." }
+            }
+            return std.json.encode(file_items(found, term, store.data))
+        }
+        let index = catalog(locations("apps", ""), store.data)
+        return std.json.encode(search(index, store.data, q, false))
+    }
+    if op == "members" && args.len() == 2 {
+        let .Some(i) = space_index(store.data, args[1]) else { fail Problem { message: "No such workspace." } }
+        return std.json.encode(store.data.spaces[i].paths)
+    }
+    let lib = store.data.clone()
+    if op == "workspace" && args.len() >= 3 {
+        put_space(mut lib, args[1], args.slice(2, args.len()))?
+    } else if op == "alias" && args.len() == 3 {
+        let path = std.path.normalize(args[1])
+        if !path.starts_with("/") || (!args[2].trim().is_empty() && request("type", path).is_empty()) {
+            fail Problem { message: "Give the absolute path of an existing item." }
+        }
+        set_alias(mut lib, path, args[2])?
+    } else { fail Problem { message: USAGE } }
+    persist(mut store, lib)?
+    ""
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    provide { Mac } {
+        let args = std.os.args()
+        let gui = args.is_empty() || args[0].starts_with("-psn_")
+        let store = load(library_path()) catch {
+            e => {
+                if gui { let _ = Mac.run("error", e.message) }
+                std.sys.Stdio.eprintln(e.message)
+                return 1
+            }
+        }
+        if gui { return launch(mut store) }
+        let output = cli(args, mut store) catch {
+            e => {
+                std.sys.Stdio.eprintln(e.message)
+                return 1
+            }
+        }
+        if !output.is_empty() { std.sys.Stdio.write_out("$output\n")? }
+        0
+    }
+}

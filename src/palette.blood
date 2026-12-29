@@ -1,0 +1,174 @@
+namespace vena
+
+@derive(Copy, Eq)
+priv enum Mode { Search, Actions, Alias, Name, Help, Shortcut, Forget }
+
+priv struct Session {
+    priv mode: Mode = .Search
+    priv input: str = ""
+    priv previous: str = ""
+    priv index: u64 = 0
+    priv previous_index: u64 = 0
+    priv subject: Item = Item { title: "", target: "", kind: "" }
+    priv building: bool = false
+    priv editing: str = ""
+    priv staged: Vec<str> = []
+    priv notice: str = ""
+    priv files: Vec<Item> = []
+    priv pending_term: str = ""
+}
+
+@derive(std.Json)
+priv struct Page {
+    priv input: str
+    priv index: u64
+    priv heading: str
+    priv placeholder: str
+    priv rows: Vec<Item>
+    priv empty: str = "No results"
+    priv notice: str = ""
+    priv hint: str = ""
+    priv tool: str = ""
+    priv count: u64 = 0
+    priv building: bool = false
+}
+
+priv fn option(title: str, op: str, move badge: (str, str)) -> Item {
+    Item { title: title.clone(), target: op.clone(), kind: "action", symbol: badge.0, note: badge.1 }
+}
+
+priv fn primary(item: Item) -> str {
+    match item.kind {
+        "command" => "Run Command"
+        "workspace" => "Open Workspace"
+        "calculator" => "Copy Answer"
+        "setting" => "Open in System Settings"
+        _ => "Open"
+    }
+}
+
+priv fn actions(item: Item) -> Vec<Item> {
+    let out: Vec<Item> = [option(primary(item), "open", ("arrow.up.forward.app", "↩"))]
+    if item.kind == "calculator" { return out }
+    if local_item(item) {
+        out.push(option("Reveal in Finder", "reveal", ("folder", "⌘ ↩")))
+        out.push(option("Copy Path", "copy", ("doc.on.doc", "⇧ ⌘ C")))
+        if item.kind == "folder" { out.push(option("Browse Folder", "browse", ("list.bullet", "⌘ →"))) }
+        let label = if item.staged { "Remove from Selection" } else { "Add to Workspace" }
+        out.push(option(label, "stage", ("square.stack.3d.up", "Tab")))
+    }
+    if item.kind == "workspace" {
+        out.push(option("Edit Workspace", "edit", ("square.and.pencil", "")))
+        out.push(option("Remove Workspace…", "forget", ("minus.circle", "")))
+    }
+    out.push(option(if item.pinned { "Unpin" } else { "Pin to Top" }, "pin", ("pin", "⌘ P")))
+    out.push(option(if item.alias.is_empty() { "Set Alias" } else { "Edit Alias" }, "alias", ("at", "")))
+    out
+}
+
+priv fn help_rows() -> Vec<Item> {
+    [
+        option("Search local files", "files", ("doc.text.magnifyingglass", "⌘ F")),
+        option("Browse a folder by path", "home", ("folder", "~/")),
+        option("Show commands and settings", "commands", ("chevron.right", ">")),
+        option("Find a workspace", "spaces", ("square.stack.3d.up", "@")),
+        option("Stage an app, file or folder", "new", ("plus.square", "Tab")),
+        option("Name and save staged items", "new", ("square.and.arrow.down", "⌘ S")),
+        option("Calculate or convert units", "math", ("equal", "12 km to mi")),
+        option("Actions for a result", "back", ("list.bullet", "⌘ K")),
+        option("Pin or unpin a result", "back", ("pin", "⌘ P")),
+        option("Change global shortcut", "shortcut", ("command", ""))
+    ]
+}
+
+priv fn filtered(move items: Vec<Item>, input: str) -> Vec<Item> {
+    let key = std.text.lower(input.trim())
+    if !key.is_empty() { items.retain { item => std.text.lower(item.title).contains(key) } }
+    items
+}
+
+priv fn file_mode(text: str) -> bool { text.starts_with("file ") }
+
+priv fn heading(q: str) -> str {
+    if q.is_empty() { return "Suggestions" }
+    if file_mode(q) { return "Files" }
+    if q.starts_with("~/") || q.starts_with("/") { return "Browse" }
+    if q.starts_with(">") { return "Commands & Settings" }
+    if q.starts_with("@") { return "Workspaces" }
+    if q.starts_with("app ") { return "Applications" }
+    "Results"
+}
+
+priv fn page(s: Session, index: Vec<Candidate>, lib: Library) -> Page needs { Mac } {
+    let p = Page { input: s.input.clone(), index: s.index, rows: [], heading: heading(s.input), placeholder: "Search apps and commands…", notice: s.notice.clone() }
+    match s.mode {
+        .Search => {
+            p.building = s.building
+            p.count = s.staged.len()
+            p.tool = "Actions"
+            if s.building {
+                p.heading = if s.editing.is_empty() { "New Workspace" } else { "Editing ${s.editing}" }
+                p.placeholder = "Find apps, files or folders…"
+            }
+            if file_mode(s.input) {
+                p.rows = s.files.clone()
+                for row in mut p.rows {
+                    row.alias = alias_for(lib, row.target)
+                    row.pinned = lib.pins.contains(row.target)
+                }
+                p.empty = if s.input.trim_view() == "file" { "Type a file name to search your home folder" } else if !s.pending_term.is_empty() { "Searching…" } else { "No matching files" }
+            } else {
+                p.rows = search(index, lib, s.input, s.building)
+                if s.input.starts_with("@") { p.empty = "No workspaces found. Stage items with Tab, then press ⌘ S." }
+                if p.heading == "Browse" { p.empty = "Folder empty, unavailable or no matching names" }
+            }
+            for row in mut p.rows { row.staged = s.staged.contains(row.target) }
+            if p.count > 0 || s.building { p.hint = "${p.count} staged" }
+        }
+        .Actions => {
+            p.heading = s.subject.title.clone()
+            p.placeholder = "Filter actions…"
+            p.rows = filtered(actions(s.subject), s.input)
+            p.tool = "Back"
+        }
+        .Alias => {
+            p.heading = "Alias for ${s.subject.title}"
+            p.placeholder = "Type a short alias…"
+            p.rows = [s.subject.clone()]
+            p.tool = "Save Alias"
+            p.hint = "Leave blank to remove"
+        }
+        .Name => {
+            p.heading = "Workspace  ·  ${s.staged.len()} selected"
+            p.placeholder = "Name this workspace…"
+            for path in s.staged { p.rows.push(from_path(path)) }
+            p.tool = "Save Workspace"
+            p.hint = "Tab to remove  ·  Esc to keep choosing"
+        }
+        .Forget => {
+            p.heading = "Remove ${s.subject.title}?"
+            p.placeholder = "Only the workspace will be removed"
+            p.rows = [option("Cancel", "back", ("arrow.uturn.backward", "Esc")), option("Remove Workspace", "remove", ("minus.circle", ""))]
+            p.tool = "Back"
+        }
+        .Help => {
+            p.heading = "Keyboard Shortcuts"
+            p.placeholder = "Find a shortcut…"
+            p.rows = filtered(help_rows(), s.input)
+            p.tool = "Back"
+        }
+        .Shortcut => {
+            p.heading = "Global Shortcut"
+            p.placeholder = "Choose how to summon Vena"
+            p.rows = [
+                option("Option + Space", "option", ("option", "⌥ Space")),
+                option("Control + Option + Space", "control", ("command", "⌃ ⌥ Space")),
+                option("Control + Option + V", "v", ("v.square", "⌃ ⌥ V"))
+            ]
+            let key = request("shortcut", "")
+            for row in mut p.rows { row.staged = row.target == key }
+            p.tool = "Back"
+        }
+    }
+    p
+}

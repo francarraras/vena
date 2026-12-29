@@ -1,0 +1,133 @@
+namespace vena
+
+@derive(std.Json)
+priv struct Alias {
+    priv target: str
+    priv key: str
+}
+
+@derive(std.Json)
+priv struct Workspace {
+    priv name: str
+    priv paths: Vec<str>
+}
+
+@derive(std.Json)
+priv struct Library {
+    priv pins: Vec<str> = []
+    priv aliases: Vec<Alias> = []
+    priv spaces: Vec<Workspace> = []
+    priv recent: Vec<str> = []
+    priv shortcut: str = "option"
+}
+
+priv struct Store {
+    priv path: str
+    priv raw: str = ""
+    priv data: Library = Library {}
+}
+
+priv struct Problem { priv message: str }
+
+priv fn library_path() -> str needs { std.sys.Env, Mac } {
+    let dir = std.sys.Env.var("VENA_HOME") ?? std.path.join(request("home", ""), "Library/Application Support/Vena")
+    std.path.join(dir, "library.json")
+}
+
+priv fn load(path: str) -> Store needs { std.sys.Fs } fails { Problem } {
+    let raw = try {
+        if !std.sys.Fs.exists(path)? { return Store { path: path.clone() } }
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } | std.Malformed {} => fail Problem { message: "Cannot read $path" }
+    }
+    let data = std.json.decode<Library>(raw) catch {
+        std.json.Bad { .. } => fail Problem { message: "Invalid library. Repair $path before saving changes." }
+    }
+    Store { path: path.clone(), raw, data }
+}
+
+// Publish only after a successful atomic replace. A simultaneous CLI edit must not be lost.
+priv fn persist(mut store: Store, move data: Library) needs { Mac } fails { Problem } {
+    let raw = std.json.encode(data)
+    let result = Mac.save(store.path, store.raw, raw)
+    if result == 2 { fail Problem { message: "Library changed elsewhere. Reopen Vena to reload it." } }
+    if result != 1 { fail Problem { message: "Could not save ${store.path}" } }
+    store.data = data
+    store.raw = raw
+}
+
+priv fn alias_for(lib: Library, target: str) -> str {
+    for a in lib.aliases {
+        if a.target == target { return a.key.clone() }
+    }
+    ""
+}
+
+priv fn set_alias(mut lib: Library, target: str, input: str) fails { Problem } {
+    let key = std.text.lower(input.trim())
+    if !key.is_empty() {
+        if key.len() > 48 || key.starts_with("/") || key.starts_with("~") || key.starts_with("@") || key.starts_with(">") || key == "?" || std.text.split_whitespace(key).len() != 1 {
+            fail Problem { message: "Use one short word without a search prefix." }
+        }
+        for a in lib.aliases {
+            if a.key == key && a.target != target { fail Problem { message: "That alias is already in use." } }
+        }
+    }
+    lib.aliases.retain { a => a.target != target }
+    if !key.is_empty() { lib.aliases.push(Alias { target: target.clone(), key }) }
+}
+
+priv fn toggle(mut paths: Vec<str>, path: str) {
+    if paths.contains(path) { paths.retain { p => p != path } }
+    else { paths.push(path.clone()) }
+}
+
+priv fn remember(mut lib: Library, target: str) {
+    lib.recent.retain { t => t != target }
+    if lib.recent.len() >= 12 { let _ = lib.recent.try_remove(0) }
+    lib.recent.push(target.clone())
+}
+
+priv fn space_index(lib: Library, name: str) -> Option<u64> {
+    for i in 0..lib.spaces.len() {
+        if std.text.eq_fold(lib.spaces[i].name, name) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn put_space(mut lib: Library, input: str, paths: Vec<str>) needs { Mac } fails { Problem } {
+    let name = input.trim()
+    if name.is_empty() || name.len() > 120 || name.contains("\n") || name.contains("\r") {
+        fail Problem { message: "Choose a short workspace name." }
+    }
+    let members: Vec<str> = []
+    for raw in paths {
+        let path = std.path.normalize(raw)
+        if !path.starts_with("/") || request("type", path).is_empty() {
+            fail Problem { message: "Unavailable path: $raw" }
+        }
+        if !members.contains(path) { members.push(path) }
+    }
+    if members.is_empty() { fail Problem { message: "Choose at least one item." } }
+    if space_index(lib, name) is .Some(i) {
+        lib.spaces[i].paths = members
+    } else { lib.spaces.push(Workspace { name, paths: members }) }
+}
+
+// Workspace references share a name-based key; rename them in the same transaction.
+priv fn rename_space(mut lib: Library, before: str, after: str) {
+    let .Some(i) = space_index(lib, before) else { return }
+    let old = "@${lib.spaces[i].name}"
+    lib.spaces[i].name = after.clone()
+    for t in mut lib.pins { if t == old { t = "@$after" } }
+    for t in mut lib.recent { if t == old { t = "@$after" } }
+    for a in mut lib.aliases { if a.target == old { a.target = "@$after" } }
+}
+
+priv fn forget_space(mut lib: Library, target: str) {
+    lib.spaces.retain { s => "@${s.name}" != target }
+    lib.pins.retain { t => t != target }
+    lib.recent.retain { t => t != target }
+    lib.aliases.retain { a => a.target != target }
+}

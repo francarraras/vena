@@ -1,0 +1,283 @@
+namespace vena
+
+priv fn enter(mut s: Session, mode: Mode, move text: str) {
+    if s.mode == .Search {
+        s.previous = std.mem.take(mut s.input)
+        s.previous_index = s.index
+    }
+    s.mode = mode
+    s.input = text
+    s.index = 0
+}
+
+priv fn back(mut s: Session) {
+    s.input = std.mem.take(mut s.previous)
+    s.index = s.previous_index
+    s.mode = .Search
+}
+
+priv fn query(mut s: Session, move text: str) needs { Mac } {
+    s.mode = .Search
+    s.input = text
+    s.index = 0
+    if s.input == "?" {
+        s.input = ""
+        enter(mut s, .Help, "")
+        return
+    }
+    s.files.clear()
+    let term = if file_mode(s.input) { s.input[5..s.input.len()].trim() } else { "" }
+    if !s.pending_term.is_empty() || !term.is_empty() {
+        if Mac.run("spotlight", term) == 1 { s.pending_term = term }
+        else { s.pending_term = ""; s.notice = "Spotlight is unavailable" }
+    }
+}
+
+priv fn save_shortcut(mut store: Store, key: str) needs { Mac } fails { Problem } {
+    let previous = request("shortcut", "")
+    if Mac.run("bind", key) == 0 { fail Problem { message: "Could not register this shortcut. Try another." } }
+    let data = store.data.clone()
+    data.shortcut = key.clone()
+    persist(mut store, data) catch {
+        e => {
+            let _ = Mac.run("bind", previous)
+            fail e
+        }
+    }
+}
+
+priv fn command_action(mut s: Session, op: str, mut store: Store) -> str needs { Mac } fails { Problem } {
+    match op {
+        "quit" => return "quit"
+        "refresh" => {
+            query(mut s, "")
+            s.notice = "Applications refreshed"
+            return "refresh"
+        }
+        "clear" => {
+            let data = store.data.clone()
+            data.recent.clear()
+            persist(mut store, data)?
+            query(mut s, "")
+            s.notice = "Recent launches cleared"
+            return "reindex"
+        }
+        "new" => {
+            s.building = true
+            query(mut s, "")
+        }
+        "files" => query(mut s, "file ")
+        "home" => query(mut s, "~/")
+        "spaces" => query(mut s, "@")
+        "commands" => query(mut s, ">")
+        "math" => query(mut s, "12 km to mi")
+        "shortcut" => enter(mut s, .Shortcut, "")
+        "help" => enter(mut s, .Help, "")
+        "back" => back(mut s)
+        _ => {}
+    }
+    ""
+}
+
+priv fn open_item(mut s: Session, item: Item, mut store: Store) -> str needs { Mac } fails { Problem } {
+    if item.kind == "command" { return command_action(mut s, item.target, mut store)? }
+    if item.kind == "workspace" {
+        let .Some(i) = space_index(store.data, item.title) else { fail Problem { message: "Workspace no longer exists." } }
+        for path in store.data.spaces[i].paths {
+            if request("type", path).is_empty() { fail Problem { message: "Missing: $path" } }
+        }
+        for path in store.data.spaces[i].paths {
+            if Mac.run("open", path) == 0 { fail Problem { message: "Cannot open $path" } }
+        }
+    } else {
+        let op = match item.kind { "calculator" => "copy", "setting" => "setting", _ => "open" }
+        if Mac.run(op, item.target) == 0 { fail Problem { message: "Cannot $op ${item.title}" } }
+    }
+    // File names, calculator inputs and search terms never enter recent history.
+    if item.kind == "app" || item.kind == "workspace" {
+        let data = store.data.clone()
+        remember(mut data, item.target)
+        persist(mut store, data)?
+    }
+    "hide"
+}
+
+priv fn act(mut s: Session, op: str, item: Item, mut store: Store) -> str needs { Mac } fails { Problem } {
+    if op == "actions" {
+        s.subject = item.clone()
+        enter(mut s, .Actions, "")
+        return ""
+    }
+    if op == "stage" || (op == "open" && s.building) {
+        if !local_item(item) { fail Problem { message: "Choose an app, folder or file." } }
+        toggle(mut s.staged, item.target)
+        if s.building { query(mut s, "") }
+        return ""
+    }
+    if op == "open" { return open_item(mut s, item, mut store)? }
+    if item.kind == "calculator" { return "" }
+    if op == "pin" {
+        let data = store.data.clone()
+        toggle(mut data.pins, item.target)
+        persist(mut store, data)?
+        s.notice = if item.pinned { "Unpinned ${item.title}" } else { "Pinned ${item.title}" }
+        s.index = 0
+        return "reindex"
+    }
+    if op == "alias" {
+        s.subject = item.clone()
+        enter(mut s, .Alias, item.alias.clone())
+    }
+    if local_item(item) {
+        if op == "reveal" || op == "copy" {
+            if Mac.run(op, item.target) == 0 { fail Problem { message: "Cannot $op ${item.title}" } }
+            return "hide"
+        }
+        if op == "browse" && item.kind == "folder" { query(mut s, "${item.target}/") }
+    }
+    if op == "forget" {
+        s.subject = item.clone()
+        enter(mut s, .Forget, "")
+    }
+    if op == "edit" && space_index(store.data, item.title) is .Some(i) {
+        s.building = true
+        s.editing = item.title.clone()
+        s.staged = store.data.spaces[i].paths.clone()
+        query(mut s, "")
+    }
+    ""
+}
+
+priv fn submit(mut s: Session, mut store: Store) -> str needs { Mac } fails { Problem } {
+    let data = store.data.clone()
+    if s.mode == .Alias {
+        set_alias(mut data, s.subject.target, s.input)?
+        persist(mut store, data)?
+        back(mut s)
+        s.notice = "Alias updated"
+    } else {
+        let name = s.input.trim()
+        if space_index(data, name).is_some() && !std.text.eq_fold(name, s.editing) {
+            fail Problem { message: "Name already taken. Edit that workspace from Actions." }
+        }
+        if !s.editing.is_empty() && s.editing != name { rename_space(mut data, s.editing, name) }
+        put_space(mut data, name, s.staged)?
+        persist(mut store, data)?
+        s = Session { input: "@$name", notice: "Workspace saved" }
+    }
+    "reindex"
+}
+
+priv fn handle(mut s: Session, e: Event, rows: Vec<Item>, mut store: Store) -> str needs { Mac } fails { Problem } {
+    s.notice = ""
+    s.index = e.index
+    if e.name == "found" {
+        if !s.pending_term.is_empty() {
+            let raw = request("results", s.pending_term)
+            if !raw.is_empty() {
+                let found = std.json.decode<Vec<Location>>(raw) ?? []
+                s.files = file_items(found, s.pending_term, store.data)
+                s.pending_term = ""
+            }
+        }
+        return ""
+    }
+    if e.name == "input" {
+        if s.mode == .Search { query(mut s, e.input.clone()) }
+        else { s.input = e.input.clone(); s.index = 0 }
+        return ""
+    }
+    if e.name == "back" || (e.name == "actions" && s.mode == .Actions) {
+        if s.mode != .Search { back(mut s) }
+        else if file_mode(s.input) { query(mut s, "") }
+        else if s.building || !s.staged.is_empty() { s = Session {} }
+        else { return "hide" }
+        return ""
+    }
+    if e.name == "files" { query(mut s, "file "); return "" }
+    if e.name == "save" && s.mode == .Search {
+        if s.staged.is_empty() { fail Problem { message: "Use Tab to stage an app, file or folder first." } }
+        let name = s.editing.clone()
+        enter(mut s, .Name, name)
+        return ""
+    }
+    if s.mode == .Name && e.name == "stage" {
+        if s.staged.try_remove(e.index).is_some() && s.staged.is_empty() { back(mut s) }
+        return ""
+    }
+    if (s.mode == .Name || s.mode == .Alias) && (e.name == "open" || e.name == "save") {
+        return submit(mut s, mut store)?
+    }
+    if s.mode != .Search && e.name != "open" { return "" }
+    let .Some(row) = rows.get_view(e.index) else { return "" }
+    match s.mode {
+        .Actions => {
+            let subject = s.subject.clone()
+            back(mut s)
+            act(mut s, row.target, subject, mut store)?
+        }
+        .Help => {
+            if row.target != "back" { back(mut s) }
+            command_action(mut s, row.target, mut store)?
+        }
+        .Shortcut => {
+            save_shortcut(mut store, row.target)?
+            back(mut s)
+            s.notice = "Shortcut set to ${row.note}"
+            ""
+        }
+        .Forget => {
+            if row.target == "remove" {
+                let data = store.data.clone()
+                forget_space(mut data, s.subject.target)
+                persist(mut store, data)?
+                s = Session { notice: "Workspace removed" }
+                return "reindex"
+            }
+            back(mut s)
+            ""
+        }
+        _ => act(mut s, e.name, row, mut store)?
+    }
+}
+
+priv fn launch(mut store: Store) -> u8 needs { Mac, std.sys.Fs } {
+    if Mac.run("begin", store.data.shortcut) == 0 { return 0 }
+    let apps = locations("apps", "")
+    let index = catalog(apps, store.data)
+    let s = Session {}
+    let rows: Vec<Item> = []
+    loop {
+        let e = std.json.decode<Event>(request("event", "")) catch { std.json.Bad { .. } => return 1 }
+        if e.name == "quit" { return 0 }
+        if e.name == "closed" {
+            let _ = Mac.run("spotlight", "")
+            rows.clear()
+            s = Session {}
+            continue
+        }
+        let action = ""
+        if e.name == "show" || e.name == "help" || e.name == "new" {
+            s = Session {}
+            let path = store.path.clone()
+            if (try load(path)).ok() is .Some(latest) {
+                if latest.raw != store.raw { store = latest; action = "reindex" }
+            } else { s.notice = "Cannot reload library. Changes will not overwrite it." }
+            if e.name == "help" { enter(mut s, .Help, "") }
+            if e.name == "new" { s.building = true }
+        } else {
+            action = handle(mut s, e, rows, mut store) catch { problem => { s.notice = problem.message; "" } }
+        }
+        if action == "quit" { return 0 }
+        if action == "hide" {
+            let _ = Mac.run("hide", "")
+            index = catalog(apps, store.data)
+            continue
+        }
+        if action == "refresh" { apps = locations("apps", "") }
+        if action == "reindex" || action == "refresh" { index = catalog(apps, store.data) }
+        let model = page(s, index, store.data)
+        Mac.present(std.json.encode(model))
+        rows = model.rows
+    }
+}
