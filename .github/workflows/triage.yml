@@ -1,0 +1,26 @@
+name: Vena feedback review
+
+on:
+  schedule:
+    - cron: '17 14 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  review:
+    if: github.repository == 'francarraras/vena' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Find conversations waiting for a maintainer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/triage.py >> "$GITHUB_STEP_SUMMARY"
