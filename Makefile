@@ -65,6 +65,7 @@ check: all
 	plutil -lint $(APP)/Contents/Info.plist
 	/usr/bin/python3 tests/acceptance.py
 	/usr/bin/python3 tests/reliability.py
+	/usr/bin/python3 tests/triage.py
 
 target/VenaQA: package.blood $(wildcard src/*.blood native/*) tests/panel_driver.m tests/ui-check.sh $(SPARKLE_HEADERS)/Sparkle.h
 	BLOOD="$(BLOOD)" sh tests/ui-check.sh build

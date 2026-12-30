@@ -1,6 +1,8 @@
 # Vena
 
-A keyboard launcher for Apple silicon Macs. Stack apps, files and folders as you search. Open the set once or name it and use it again. Built with [Blood](https://github.com/anomalyco/blood) and AppKit. No accounts, AI, telemetry, subscription or extension runtime.
+**Open a project, not just an app.** Vena is a keyboard launcher for Apple silicon Macs. Collect apps, files and folders while you search. Open them together once, or save the Stack as a workspace for next time.
+
+[Download](#try-it-in-a-minute) · [Roadmap](ROADMAP.md) · [Share feedback](https://github.com/francarraras/vena/issues/new?template=feedback.yml) · [Release notes](CHANGELOG.md) · [Privacy](PRIVACY.md)
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="Preview.png">
@@ -15,9 +17,17 @@ A keyboard launcher for Apple silicon Macs. Stack apps, files and folders as you
 
 [Download Vena 0.4.0](https://github.com/francarraras/vena/releases/download/v0.4.0/Vena-0.4.0-macos-arm64.zip) · [SHA-256](https://github.com/francarraras/vena/releases/download/v0.4.0/Vena-0.4.0-macos-arm64.zip.sha256) · [What's new](CHANGELOG.md)
 
-If your **V** menu offers **Check for Updates…**, use it to update in place. Otherwise, unzip the download, quit any running copy of Vena, then drag **Vena.app** into **Applications** and open it. Look for the **V** in the menu bar, not the Dock.
+If your **V** menu offers **Check for Updates…**, use it to update in place. Otherwise, download the ZIP and the `.sha256` file above. If Safari has already unpacked the ZIP, turn off **Safari → Settings → General → Open “safe” files after downloading** and download it again. Don’t re-zip the app.
 
-The app is ad-hoc signed, not notarized by Apple. If macOS blocks the first open, [build from source](#build-from-source) or review [Apple’s guidance for opening downloaded apps](https://support.apple.com/en-us/102445). Only open a download you trust.
+To check that the ZIP matches the published download, run this in the folder containing both files:
+
+```sh
+shasum -a 256 -c Vena-0.4.0-macos-arm64.zip.sha256
+```
+
+If the result isn’t `OK`, stop. A matching checksum doesn’t replace Apple notarization. This early build is ad-hoc signed, not notarized by Apple. If macOS blocks the first open, [build from source](#build-from-source) or review [Apple’s guidance](https://support.apple.com/en-us/102445). Only open a download you trust.
+
+Unzip the download, quit any running copy of Vena, then drag **Vena.app** into **Applications** and open it. Look for the **V** in the menu bar, not the Dock. Press **Option–Space** or choose **Show Vena** in that menu.
 
 1. Type `txed` and press **Tab** to stack TextEdit. Type `Downloads` directly and press **Tab** again.
 2. **⇧ Return** opens both once. Vena doesn't save this stack or log its members as recent launches. Plain **Return** still opens the highlighted result outside the workspace editor.
@@ -26,6 +36,8 @@ The app is ad-hoc signed, not notarized by Apple. If macOS blocks the first open
 In file search or a folder, **Tab** selects just the filename. Type the next name to stay in that scope, or **Esc** to leave it with your stack intact. Click a chip to remove it, or use **Backspace** in an empty search to undo your last pick. **+N** shows the full list before saving. Escape from regular search clears the stack. Closing the panel discards it. A saved workspace reopens paths in order, not window layouts.
 
 Open Vena with **⌥ Space** or the V in the menu bar. The menu shows the active shortcut. If the saved shortcut is taken, Vena tries **⌥ Space**, **⌃ ⌥ Space**, then **⌃ ⌥ V** without replacing your preference. If all are taken, the menu still works. To quit, use **⌘ Q** or the menu.
+
+**Building from source?** The [unreleased changes](CHANGELOG.md) include Stack Tips in your first search. Press **⌘/** in search to hide or replay them, or choose **V → Stack Tips**. **V → Help & Feedback** opens the project links in your browser. These controls are not in the 0.4.0 download.
 
 ### Choose a look
 
@@ -57,6 +69,8 @@ Choose **Check for Updates…** from the V menu, or open **Settings → Software
 | `> pause recent` · `> resume recent` | Clear and stop remembering launches, or turn history back on |
 
 ## What stays on this Mac
+
+No account, tracking, clipboard history or subscription. [Privacy in Vena](PRIVACY.md) explains local storage, other apps, network requests and private reporting.
 
 `~/Library/Application Support/Vena/library.json` holds pins, aliases, workspace names and absolute paths, shortcut preference, and up to 12 recent app/workspace launches. Vena doesn't save typed queries or track the clipboard. Pause history before opening sensitive projects. File search asks macOS Spotlight for names in your home folder, excludes hidden paths and `~/Library/`, and depends on macOS indexing and access permissions. Explicit path browsing reads one folder at a time. Opening a file invokes its system handler; other apps, cloud folders and network mounts may use the network.
 
@@ -90,9 +104,13 @@ The first `make` downloads the pinned Sparkle SDK and checks its SHA-256 digest.
 
 ## Contribute
 
-[Report a bug](https://github.com/francarraras/vena/issues/new?template=bug.yml) · [Suggest a feature](https://github.com/francarraras/vena/issues/new?template=feature.yml)
+[Share feedback](https://github.com/francarraras/vena/issues/new?template=feedback.yml) · [Report a bug](https://github.com/francarraras/vena/issues/new?template=bug.yml) · [Suggest a feature](https://github.com/francarraras/vena/issues/new?template=feature.yml)
 
-Keep each pull request focused on one change. Describe the result, link the issue if there is one, and include a failing example where practical. Remove personal paths and names from reports and screenshots.
+What did you try to open together? Where did you get stuck? If you used Vena again a week later, what brought you back? One real example with made-up names helps shape the [roadmap](ROADMAP.md). Reports are public. For a security or privacy concern, [ask for a private channel](PRIVACY.md#reporting-a-problem) instead.
+
+Check [open issues](https://github.com/francarraras/vena/issues) before starting a change. For a large idea, discuss the task first. Keep each pull request focused on one change, link the issue and include a failing example where practical. Remove personal paths and names from reports and screenshots.
+
+The [weekly feedback review](https://github.com/francarraras/vena/actions/workflows/triage.yml) lists open issues and pull requests waiting on a maintainer. It never posts replies or closes a thread. With an authenticated GitHub CLI you can also run `python3 .github/scripts/triage.py`. When a fix ships, link the release in the original conversation.
 
 [GitHub Actions](https://github.com/francarraras/vena/actions/workflows/verify.yml) builds and tests the app on Apple silicon, compiles the UI driver and checks the extracted ZIP. Run the interactive checks below on a Mac for changes to the launcher.
 
@@ -102,15 +120,16 @@ Keep each pull request focused on one change. Describe the result, link the issu
 - `make dist`: checks the app and creates an arm64 development ZIP and SHA-256 file under `target/`. No upload.
 - `/usr/bin/python3 tests/update_fixture.py` after `make check`: open the printed test app and use its update button. The local server offers a signed upgrade, a current version, a modified feed, a mismatched app identifier and a corrupt archive. Only the disposable copy should update. Quit it before stopping the server.
 
-`src/` contains Blood ranking, calculator, workspace storage and UI state. `native/` bridges the panel, hotkey, Spotlight, filesystem and Launch Services. `tests/` exercises the CLI and native launcher. `demo/` contains the film and its editable Bloodshot scene.
+`src/` contains [Blood](https://github.com/anomalyco/blood) ranking, calculator, workspace storage and UI state. `native/` bridges the panel, hotkey, Spotlight, filesystem and Launch Services. `tests/` exercises the CLI and native launcher. `demo/` contains the film and its editable Bloodshot scene.
 
 ### Preparing an update
 
 On the signing Mac, keep Sparkle’s `org.blood-lab.vena` signing key in the login Keychain and back it up securely. Only its public key belongs in the app. Losing the private key means existing installs can’t accept new updates.
 
-1. Increase `CFBundleVersion` in `Info.plist` for each release. Use a new `CFBundleShortVersionString` and match `package.blood` to it. Update the download links and [changelog](CHANGELOG.md).
+1. Review open install, data-loss and accessibility reports. Increase `CFBundleVersion` in `Info.plist`, set a new `CFBundleShortVersionString` and match `package.blood`. Move only shipped changes from Unreleased into a dated [changelog](CHANGELOG.md) entry: describe what people can do, upgrade steps, data or permission changes, and known limitations.
 2. Run `make update-package` and `make ui-check`. The first command prepares the ZIP, checksum and signed `target/appcast.xml` locally. Nothing is uploaded. Sparkle signatures don’t replace Apple Developer ID signing or notarization.
 3. For an approved release, attach the exact ZIP and checksum to the GitHub release tagged `v<version>`. Verify the download before copying `target/appcast.xml` to `appcast.xml` on `main`. Don’t edit the signed XML or repackage the ZIP. Check from a previous build after the feed is live.
+4. Verify a clean install and an upgrade with a disposable library. Match the version, download, checksum command and Apple signing status across this page, the release and the project site. Update the [roadmap](ROADMAP.md) and [privacy notes](PRIVACY.md) if behavior changed.
 
 ## Rebuild the demo (optional)
 

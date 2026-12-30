@@ -1,5 +1,14 @@
 # Vena releases
 
+[Download the latest release](https://github.com/francarraras/vena/releases/latest) · [Roadmap](ROADMAP.md) · [Share feedback](https://github.com/francarraras/vena/issues/new?template=feedback.yml)
+
+## Unreleased · available from source only
+
+- **Stack Tips** follow your selections the first time you open the panel. Press **⌘/** while searching to hide or replay them, or choose **V → Stack Tips**. Skipping a tip won’t clear your search or Stack.
+- **V → Help & Feedback** opens the roadmap, release notes, privacy details and public forms in your browser. Vena sends no report on its own.
+
+These changes aren’t in the 0.4.0 download. They don’t change the workspace file format.
+
 ## [0.4.0](https://github.com/francarraras/vena/releases/tag/v0.4.0) · 2026-12-29
 
 First public release for Apple silicon Macs running macOS 15 or later. Earlier versions were local builds.

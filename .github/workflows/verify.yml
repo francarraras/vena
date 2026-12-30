@@ -16,7 +16,7 @@ concurrency:
 jobs:
   macos:
     name: macOS build and tests
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 10
     defaults:
       run:
@@ -47,5 +47,8 @@ jobs:
           ditto -x -k Vena-*.zip "$RUNNER_TEMP/unpacked"
           app="$RUNNER_TEMP/unpacked/Vena.app"
           codesign --verify --deep --strict "$app"
+          bundle_min=$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")
+          binary_min=$(xcrun vtool -arch arm64 -show-build "$app/Contents/MacOS/Vena" | awk '$1 == "minos" {print $2}')
+          [[ -n "$bundle_min" && ( "$binary_min" == "$bundle_min" || "$binary_min" == "$bundle_min.0" ) ]]
           VENA_HOME="$RUNNER_TEMP/profile" "$app/Contents/MacOS/Vena" search '12 km to mi' |
             jq -e '.[0].kind == "calculator" and .[0].target == "7.456454306848 mi"'

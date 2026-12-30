@@ -79,6 +79,83 @@ static void centerText(NSAttributedString *text, NSRect rect) {
 }
 @end
 
+@implementation VenaStackTips {
+    NSTextField *_title, *_detail;
+    VenaKeyButton *_hide;
+    NSUInteger _step;
+}
+
+- (BOOL)isFlipped { return YES; }
+- (instancetype)initWithFrame:(NSRect)frame target:(id)target action:(SEL)action {
+    if ((self = [super initWithFrame:frame])) {
+        _hide = [VenaKeyButton on:self target:target action:action];
+        [_hide label:@"Hide" key:@"⌘ /" accent:NO];
+        _hide.accessibilityLabel = @"Hide Stack Tips, Command Slash";
+        _hide.toolTip = @"Hide these tips. Press ⌘/ to bring them back.";
+        CGFloat right = [_hide placeBefore:NSWidth(frame) - 7 at:13];
+        _title = [NSTextField labelWithString:@""];
+        _title.frame = NSMakeRect(58, 8, right - 58, 19);
+        _title.font = [NSFont systemFontOfSize:14 weight:NSFontWeightSemibold];
+        _title.textColor = ink(VenaPaper, 1);
+        _detail = [NSTextField labelWithString:@""];
+        _detail.frame = NSMakeRect(58, 29, right - 58, 18);
+        _detail.font = [NSFont systemFontOfSize:13];
+        _detail.textColor = ink(0xd1c9df, 1);
+        [self addSubview:_title];
+        [self addSubview:_detail];
+    }
+    return self;
+}
+
+- (BOOL)showStepForCount:(NSUInteger)count {
+    NSUInteger step = MIN(count, 2) + 1;
+    if (_step == step) return NO;
+    _step = step;
+    switch (step) {
+        case 1:
+            _title.stringValue = @"Start a Stack";
+            _detail.stringValue = @"Find an app, file or folder and press Tab. Try TextEdit.";
+            break;
+        case 2:
+            _title.stringValue = @"Add another item";
+            _detail.stringValue = @"Type a new name and press Tab. Your first item stays in the Stack.";
+            break;
+        default:
+            _title.stringValue = @"Open together or save for later";
+            _detail.stringValue = @"Shift–Return opens the Stack once. Command–S saves a workspace.";
+    }
+    _title.accessibilityLabel = [NSString stringWithFormat:@"Stack tip %lu of 3: %@", (unsigned long)step, _title.stringValue];
+    self.needsDisplay = YES;
+    return YES;
+}
+
+- (void)announce {
+    NSString *message = self.hidden ? @"Stack Tips hidden" :
+        [NSString stringWithFormat:@"%@. %@", _title.accessibilityLabel, _detail.stringValue];
+    NSAccessibilityPostNotificationWithUserInfo(NSApp, NSAccessibilityAnnouncementRequestedNotification,
+        @{NSAccessibilityAnnouncementKey:message, NSAccessibilityPriorityKey:@(NSAccessibilityPriorityMedium)});
+}
+
+- (void)drawRect:(NSRect)dirty {
+    BOOL quiet = launcherLook() == VenaEclipse;
+    fillControl(launcherShape(NSInsetRect(self.bounds, .5, .5), 10),
+                ink(quiet ? 0x1b1922 : 0x1e172e, 1), ink(quiet ? 0x3a3546 : 0x43335b, 1));
+    NSRect ring = NSMakeRect(14, 12, 32, 32);
+    for (NSUInteger i = 0; i < 3; i++) {
+        NSBezierPath *segment = [NSBezierPath bezierPath];
+        CGFloat start = -82 + i * 120.0;
+        [segment appendBezierPathWithArcWithCenter:NSMakePoint(NSMidX(ring), NSMidY(ring))
+                                            radius:15 startAngle:start endAngle:start + 104];
+        segment.lineWidth = 2;
+        segment.lineCapStyle = NSLineCapStyleRound;
+        [ink(VenaAccent, i < _step ? 1 : .22) setStroke];
+        [segment stroke];
+    }
+    NSString *number = [NSString stringWithFormat:@"%lu", (unsigned long)_step];
+    centerText(textRun(number, [NSFont monospacedDigitSystemFontOfSize:14 weight:NSFontWeightSemibold], VenaWash), ring);
+}
+@end
+
 // The entire chip removes its own member. Its accessible name and tooltip
 // stay unabridged even when three long names share the strip.
 @interface VenaChip : VenaButton @end

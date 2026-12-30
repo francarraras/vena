@@ -12,6 +12,12 @@
 - (CGFloat)placeBefore:(CGFloat)right at:(CGFloat)y;
 @end
 
+@interface VenaStackTips : NSView
+- (instancetype)initWithFrame:(NSRect)frame target:(id)target action:(SEL)action;
+- (BOOL)showStepForCount:(NSUInteger)count;
+- (void)announce;
+@end
+
 @interface VenaStackBar : NSView
 - (void)showPaths:(NSArray<NSString *> *)paths total:(NSUInteger)count;
 @end
