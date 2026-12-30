@@ -107,9 +107,9 @@ static void centerText(NSAttributedString *text, NSRect rect) {
     return self;
 }
 
-- (void)showStepForCount:(NSUInteger)count {
+- (BOOL)showStepForCount:(NSUInteger)count {
     NSUInteger step = MIN(count, 2) + 1;
-    if (_step == step) return;
+    if (_step == step) return NO;
     _step = step;
     switch (step) {
         case 1:
@@ -126,10 +126,14 @@ static void centerText(NSAttributedString *text, NSRect rect) {
     }
     _title.accessibilityLabel = [NSString stringWithFormat:@"Stack tip %lu of 3: %@", (unsigned long)step, _title.stringValue];
     self.needsDisplay = YES;
-    if (self.window.visible) {
-        NSAccessibilityPostNotificationWithUserInfo(NSApp, NSAccessibilityAnnouncementRequestedNotification,
-            @{NSAccessibilityAnnouncementKey:_detail.stringValue, NSAccessibilityPriorityKey:@(NSAccessibilityPriorityMedium)});
-    }
+    return YES;
+}
+
+- (void)announce {
+    NSString *message = self.hidden ? @"Stack Tips hidden" :
+        [NSString stringWithFormat:@"%@. %@", _title.accessibilityLabel, _detail.stringValue];
+    NSAccessibilityPostNotificationWithUserInfo(NSApp, NSAccessibilityAnnouncementRequestedNotification,
+        @{NSAccessibilityAnnouncementKey:message, NSAccessibilityPriorityKey:@(NSAccessibilityPriorityMedium)});
 }
 
 - (void)drawRect:(NSRect)dirty {

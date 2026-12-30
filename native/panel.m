@@ -211,11 +211,16 @@ static void footerContent(void) {
 - (void)toggleStackTips:(id)sender;
 @end
 
+static BOOL canShowTips(void) {
+    return [page[@"tool"] isEqual:@"Actions"] && ![page[@"building"] boolValue];
+}
+
 // Tips occupy at most two result rows. Keep the search field fixed when the
 // user hides them, including while its contents are selected for the next pick.
-static void layoutResults(void) {
+static BOOL layoutResults(void) {
     BOOL compact = rows.count <= 1 && [page[@"heading"] isEqual:@"Results"];
-    BOOL coaching = wantsTips && [page[@"tool"] isEqual:@"Actions"] && ![page[@"building"] boolValue];
+    BOOL coaching = wantsTips && canShowTips();
+    BOOL announce = NO;
     BOOL hasStack = [page[@"stack"] count] > 0;
     CGFloat offset = coaching ? 66 : 0;
     CGFloat listTop = (compact ? VenaHeaderHeight + 8 : top) + offset;
@@ -241,8 +246,9 @@ static void layoutResults(void) {
             [panel.contentView addSubview:tips];
             [preferences setBool:YES forKey:tipsKey];
         }
+        BOOL changed = [tips showStepForCount:[page[@"count"] unsignedIntegerValue]];
+        announce = changed || tips.hidden || !panel.visible;
         tips.hidden = NO;
-        [tips showStepForCount:[page[@"count"] unsignedIntegerValue]];
     } else tips.hidden = YES;
     scroll.frame = NSMakeRect(10, listTop, width - 20, listHeight);
     if (hasStack) {
@@ -264,17 +270,19 @@ static void layoutResults(void) {
         empty.frame = NSMakeRect(19, listTop + 20, width - 38, 23);
         empty.stringValue = page[@"empty"];
     }
+    return announce;
 }
 
 @implementation VenaPanel
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (void)toggleStackTips:(id)sender {
-    if (![page[@"tool"] isEqual:@"Actions"] || [page[@"building"] boolValue]) return;
+    if (!canShowTips()) return;
     wantsTips = !wantsTips;
     layoutResults();
     if (table.selectedRow >= 0) [table scrollRowToVisible:table.selectedRow];
     footerContent();
     [self displayIfNeeded];
+    [tips announce];
 }
 - (void)sendEvent:(NSEvent *)e {
     if (e.type == NSEventTypeKeyDown && ![(NSTextView *)field.currentEditor hasMarkedText]) {
@@ -372,12 +380,18 @@ static void hideIfIdle(void) {
     else if (sender == table && table.clickedRow < 0) return;
     else enqueue(@"open");
 }
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (![item.representedObject isEqual:@"tips"]) return YES;
+    // Reopening search here would discard a name, alias or workspace draft.
+    return !settings.attachedSheet && (!showing || canShowTips());
+}
 - (void)menu:(NSMenuItem *)sender {
     NSString *op = sender.representedObject;
     if ([op isEqual:@"tips"]) {
         if (settings.attachedSheet) return;
         if (showing && !settings) {
             if (!wantsTips) [(VenaPanel *)panel toggleStackTips:nil];
+            else [tips announce];
             return;
         }
         wantsTips = YES;
@@ -486,7 +500,7 @@ void vena_present(const uint8_t *p, size_t n) {
         NSArray *previous = rows, *oldMarks = page[@"matches"];
         page = model;
         rows = page[@"rows"];
-        layoutResults();
+        BOOL announce = layoutResults();
         if (![heading.stringValue isEqual:page[@"heading"]]) heading.stringValue = page[@"heading"];
         BOOL modeChanged = ![field.placeholderAttributedString.string isEqual:page[@"placeholder"]];
         if (modeChanged) {
@@ -524,6 +538,7 @@ void vena_present(const uint8_t *p, size_t n) {
         }
         [panel displayIfNeeded];
         [NSApp updateWindows];
+        if (announce) [tips announce];
     }
 }
 

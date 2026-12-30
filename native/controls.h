@@ -14,7 +14,8 @@
 
 @interface VenaStackTips : NSView
 - (instancetype)initWithFrame:(NSRect)frame target:(id)target action:(SEL)action;
-- (void)showStepForCount:(NSUInteger)count;
+- (BOOL)showStepForCount:(NSUInteger)count;
+- (void)announce;
 @end
 
 @interface VenaStackBar : NSView

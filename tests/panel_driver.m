@@ -461,6 +461,8 @@ static void drive(void) {
         case 9:
             check([page[@"tool"] isEqual:@"Save Workspace"] && rows.count == 2 && firstIs(@"TextEdit"), @"ordered workspace preview");
             check(tips.hidden, @"no open-once suggestion while naming a workspace");
+            [status.menu update];
+            check(![status.menu itemWithTitle:@"Stack Tips"].enabled, @"replaying tips cannot reset an unfinished workspace");
             input(@"Deep work"); break;
         case 10:
             capture(@"name"); enterKey(); break;
@@ -535,6 +537,8 @@ static void drive(void) {
             onHotKey(NULL, NULL, NULL); onHotKey(NULL, NULL, NULL); break;
         case 41:
             check(tips.hidden, @"tips do not return on the next hotkey invocation");
+            [status.menu update];
+            check([status.menu itemWithTitle:@"Stack Tips"].enabled, @"tips can be replayed in normal search");
             [host menu:[status.menu itemWithTitle:@"Stack Tips"]];
             checkTip(@"Tab");
             key(kVK_ANSI_Slash, @"/", NSEventModifierFlagCommand);
