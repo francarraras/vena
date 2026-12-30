@@ -15,6 +15,9 @@ static NSStatusItem *status;
 static NSTextField *field, *heading, *position, *empty, *hint;
 static VenaKeyButton *files, *primary, *secondary, *guide, *stage;
 static VenaStackBar *stackBar;
+static VenaStackTips *tips;
+static BOOL wantsTips;
+static NSString *const tipsKey = @"VenaHasSeenStackTips";
 static NSScrollView *scroll;
 static NSTableView *table;
 static NSDictionary *page;
@@ -59,6 +62,8 @@ void setLauncherLook(VenaLook choice) {
     for (NSView *v in panel.contentView.subviews) if ([v isKindOfClass:VenaKeyButton.class]) v.needsDisplay = YES;
     for (NSView *v in stackBar.subviews) v.needsDisplay = YES;
     stackBar.needsDisplay = YES;
+    tips.needsDisplay = YES;
+    for (NSView *v in tips.subviews) v.needsDisplay = YES;
     [panel displayIfNeeded];
     [panel invalidateShadow];
 }
@@ -202,9 +207,75 @@ static void footerContent(void) {
     if (!guide.hidden) [guide setFrameOrigin:NSMakePoint(14, y)];
 }
 
-@interface VenaPanel : NSPanel @end
+@interface VenaPanel : NSPanel
+- (void)toggleStackTips:(id)sender;
+@end
+
+// Tips occupy at most two result rows. Keep the search field fixed when the
+// user hides them, including while its contents are selected for the next pick.
+static void layoutResults(void) {
+    BOOL compact = rows.count <= 1 && [page[@"heading"] isEqual:@"Results"];
+    BOOL coaching = wantsTips && [page[@"tool"] isEqual:@"Actions"] && ![page[@"building"] boolValue];
+    BOOL hasStack = [page[@"stack"] count] > 0;
+    CGFloat offset = coaching ? 66 : 0;
+    CGFloat listTop = (compact ? VenaHeaderHeight + 8 : top) + offset;
+    NSInteger limit = coaching ? maxRows - 2 : maxRows;
+    CGFloat listHeight = rows.count ? MIN((NSInteger)rows.count, limit) * rowHeight : 60;
+    CGFloat h = listTop + listHeight + footer + (hasStack ? stackHeight : 0);
+    NSRect frame = panel.frame;
+    CGFloat y = NSMaxY(frame);
+    if (!panel.visible) {
+        NSRect visible = launcherScreen().visibleFrame;
+        frame.origin.x = round(NSMidX(visible) - width / 2);
+        y = round(NSMaxY(visible) - MAX(8, (visible.size.height - (top + maxRows * rowHeight + footer + stackHeight)) * .38));
+    }
+    frame.origin.y = y - h; frame.size.height = h;
+    if (!NSEqualRects(panel.frame, frame)) {
+        [panel setFrame:frame display:NO];
+        [panel.contentView setNeedsDisplay:YES];
+    }
+    if (coaching) {
+        if (!tips) {
+            tips = [[VenaStackTips alloc] initWithFrame:NSMakeRect(10, VenaHeaderHeight + 9, width - 20, 56)
+                                                target:panel action:@selector(toggleStackTips:)];
+            [panel.contentView addSubview:tips];
+            [preferences setBool:YES forKey:tipsKey];
+        }
+        tips.hidden = NO;
+        [tips showStepForCount:[page[@"count"] unsignedIntegerValue]];
+    } else tips.hidden = YES;
+    scroll.frame = NSMakeRect(10, listTop, width - 20, listHeight);
+    if (hasStack) {
+        NSRect band = NSMakeRect(1, h - VenaFooterHeight - stackHeight, width - 2, stackHeight);
+        if (!stackBar) {
+            stackBar = [[VenaStackBar alloc] initWithFrame:band];
+            [panel.contentView addSubview:stackBar];
+        } else stackBar.frame = band;
+        [stackBar showPaths:page[@"stack"] total:[page[@"count"] unsignedIntegerValue]];
+    } else if (stackBar) {
+        [stackBar removeFromSuperview];
+        stackBar = nil;
+    }
+    heading.hidden = compact;
+    [heading setFrameOrigin:NSMakePoint(20, listTop - 24)];
+    [position setFrameOrigin:NSMakePoint(width - 106, listTop - 24)];
+    empty.hidden = rows.count > 0;
+    if (!empty.hidden) {
+        empty.frame = NSMakeRect(19, listTop + 20, width - 38, 23);
+        empty.stringValue = page[@"empty"];
+    }
+}
+
 @implementation VenaPanel
 - (BOOL)canBecomeKeyWindow { return YES; }
+- (void)toggleStackTips:(id)sender {
+    if (![page[@"tool"] isEqual:@"Actions"] || [page[@"building"] boolValue]) return;
+    wantsTips = !wantsTips;
+    layoutResults();
+    if (table.selectedRow >= 0) [table scrollRowToVisible:table.selectedRow];
+    footerContent();
+    [self displayIfNeeded];
+}
 - (void)sendEvent:(NSEvent *)e {
     if (e.type == NSEventTypeKeyDown && ![(NSTextView *)field.currentEditor hasMarkedText]) {
         BOOL cmd = (e.modifierFlags & NSEventModifierFlagCommand) != 0;
@@ -213,6 +284,13 @@ static void footerContent(void) {
             if (e.keyCode == kVK_ANSI_1) { setLauncherLook(VenaOrbit); return; }
             if (e.keyCode == kVK_ANSI_2) { setLauncherLook(VenaAccelerate); return; }
             if (e.keyCode == kVK_ANSI_3) { setLauncherLook(VenaEclipse); return; }
+        }
+        // Some keyboards put slash on a shifted number. Also accept the
+        // physical shortcut, like the three appearance shortcuts above.
+        if (cmd && !(e.modifierFlags & (NSEventModifierFlagOption | NSEventModifierFlagControl)) &&
+            ([ch isEqual:@"/"] || (e.keyCode == kVK_ANSI_Slash && !(e.modifierFlags & NSEventModifierFlagShift)))) {
+            if (!e.isARepeat) [self toggleStackTips:nil];
+            return;
         }
         if (e.keyCode == kVK_UpArrow || e.keyCode == kVK_DownArrow) {
             choose(table.selectedRow + (e.keyCode == kVK_UpArrow ? -1 : 1)); return;
@@ -296,8 +374,19 @@ static void hideIfIdle(void) {
 }
 - (void)menu:(NSMenuItem *)sender {
     NSString *op = sender.representedObject;
-    if ([op isEqual:@"settings"] || [op isEqual:@"quit"]) enqueue(op);
+    if ([op isEqual:@"tips"]) {
+        if (settings.attachedSheet) return;
+        if (showing && !settings) {
+            if (!wantsTips) [(VenaPanel *)panel toggleStackTips:nil];
+            return;
+        }
+        wantsTips = YES;
+        requestPanel(@"show");
+    } else if ([op isEqual:@"settings"] || [op isEqual:@"quit"]) enqueue(op);
     else requestPanel(op);
+}
+- (void)openProjectPage:(NSMenuItem *)sender {
+    if (![NSWorkspace.sharedWorkspace openURL:sender.representedObject]) NSBeep();
 }
 @end
 
@@ -305,6 +394,7 @@ static void createPanel(void) {
     // Appearance is a local UI preference, not library data. An isolated
     // VENA_HOME (including UI tests) must neither read nor change the real one.
     if (!getenv("VENA_HOME")) preferences = NSUserDefaults.standardUserDefaults;
+    wantsTips = ![preferences boolForKey:tipsKey];
     NSInteger saved = [preferences integerForKey:lookKey];
     look = saved >= VenaOrbit && saved <= VenaEclipse ? saved : VenaOrbit;
     NSRect frame = NSMakeRect(0, 0, width, top + maxRows * rowHeight + footer);
@@ -325,6 +415,7 @@ static void createPanel(void) {
     field.focusRingType = NSFocusRingTypeNone; field.usesSingleLineMode = YES;
     field.font = [NSFont systemFontOfSize:20 weight:NSFontWeightRegular];
     field.textColor = ink(VenaPaper, 1); field.accessibilityLabel = @"Search Vena";
+    field.accessibilityHelp = @"In search, press Tab to stack a result or Command Slash for Stack Tips.";
     field.automaticTextCompletionEnabled = NO;
     [view addSubview:field];
     files = [VenaKeyButton on:view target:host action:@selector(button:)];
@@ -395,36 +486,7 @@ void vena_present(const uint8_t *p, size_t n) {
         NSArray *previous = rows, *oldMarks = page[@"matches"];
         page = model;
         rows = page[@"rows"];
-        BOOL compact = rows.count <= 1 && [page[@"heading"] isEqual:@"Results"];
-        CGFloat listTop = compact ? VenaHeaderHeight + 8 : top;
-        CGFloat listHeight = rows.count ? MIN((NSInteger)rows.count, maxRows) * rowHeight : 60;
-        BOOL hasStack = [page[@"stack"] count] > 0;
-        CGFloat h = listTop + listHeight + footer + (hasStack ? stackHeight : 0);
-        NSRect frame = panel.frame;
-        CGFloat y = NSMaxY(frame);
-        if (!panel.visible) {
-            NSRect visible = launcherScreen().visibleFrame;
-            frame.origin.x = round(NSMidX(visible) - width / 2);
-            y = round(NSMaxY(visible) - MAX(8, (visible.size.height - (top + maxRows * rowHeight + footer + stackHeight)) * .38));
-        }
-        frame.origin.y = y - h; frame.size.height = h;
-        if (!NSEqualRects(panel.frame, frame)) {
-            [panel setFrame:frame display:NO];
-            [panel.contentView setNeedsDisplay:YES];
-        }
-        scroll.frame = NSMakeRect(10, listTop, width - 20, listHeight);
-        if (hasStack) {
-            NSRect band = NSMakeRect(1, h - VenaFooterHeight - stackHeight, width - 2, stackHeight);
-            if (!stackBar) {
-                stackBar = [[VenaStackBar alloc] initWithFrame:band];
-                [panel.contentView addSubview:stackBar];
-            } else stackBar.frame = band;
-            [stackBar showPaths:page[@"stack"] total:[page[@"count"] unsignedIntegerValue]];
-        } else if (stackBar) {
-            [stackBar removeFromSuperview];
-            stackBar = nil;
-        }
-        heading.hidden = compact;
+        layoutResults();
         if (![heading.stringValue isEqual:page[@"heading"]]) heading.stringValue = page[@"heading"];
         BOOL modeChanged = ![field.placeholderAttributedString.string isEqual:page[@"placeholder"]];
         if (modeChanged) {
@@ -439,11 +501,6 @@ void vena_present(const uint8_t *p, size_t n) {
             [files label:inFiles ? @"Exit" : @"Files" key:inFiles ? @"Esc" : @"⌘ F" accent:NO];
             files.toolTip = inFiles ? @"Exit file search" : @"Search files with Spotlight";
             [files placeBefore:NSMinX(gear.frame) - 4 at:18];
-        }
-        empty.hidden = rows.count > 0;
-        if (!empty.hidden) {
-            empty.frame = NSMakeRect(19, listTop + 20, width - 38, 23);
-            empty.stringValue = page[@"empty"];
         }
         if (![previous isEqualToArray:rows] || ![oldMarks isEqualToArray:page[@"matches"]]) [table reloadData];
         if (rows.count) choose(MIN([page[@"index"] integerValue], (NSInteger)rows.count - 1));
@@ -494,6 +551,7 @@ void enqueuePreference(NSString *value) { queueEvent(@"preference", -1, value); 
 void dismissPanel(void) {
     if (!showing) return;
     showing = NO;
+    wantsTips = NO;
     stopSearch();
     [panel orderOut:nil];
     [stackBar removeFromSuperview];
@@ -529,6 +587,27 @@ static void addMenuItem(NSString *title, NSString *op) {
     NSMenuItem *item = [status.menu addItemWithTitle:title action:@selector(menu:) keyEquivalent:@""];
     item.target = host;
     item.representedObject = op;
+}
+
+static void addProjectLink(NSMenu *menu, NSString *title, NSString *path) {
+    NSMenuItem *item = [menu addItemWithTitle:title action:@selector(openProjectPage:) keyEquivalent:@""];
+    item.target = host;
+    // Only fixed destinations: never include a query, a path from the Mac or a diagnostic.
+    item.representedObject = [NSURL URLWithString:[@"https://github.com/francarraras/vena/" stringByAppendingString:path]];
+}
+
+static void addHelpMenu(void) {
+    NSMenuItem *item = [status.menu addItemWithTitle:@"Help & Feedback" action:nil keyEquivalent:@""];
+    NSMenu *help = [[NSMenu alloc] initWithTitle:item.title];
+    [help addItem:[NSMenuItem sectionHeaderWithTitle:@"Open on GitHub"]];
+    addProjectLink(help, @"Release Notes", @"blob/main/CHANGELOG.md");
+    addProjectLink(help, @"Roadmap", @"blob/main/ROADMAP.md");
+    addProjectLink(help, @"Privacy", @"blob/main/PRIVACY.md");
+    [help addItem:NSMenuItem.separatorItem];
+    addProjectLink(help, @"Share Feedback…", @"issues/new?template=feedback.yml");
+    addProjectLink(help, @"Report a Bug…", @"issues/new?template=bug.yml");
+    addProjectLink(help, @"Suggest a Feature…", @"issues/new?template=feature.yml");
+    item.submenu = help;
 }
 
 BOOL beginPanel(NSString *shortcut) {
@@ -567,7 +646,11 @@ BOOL beginPanel(NSString *shortcut) {
     status.menu = [NSMenu new];
     addMenuItem(@"Show Vena", @"show");
     addMenuItem(@"New Workspace…", @"new");
+    [status.menu addItem:NSMenuItem.separatorItem];
+    addMenuItem(@"Stack Tips", @"tips");
     addMenuItem(@"Keyboard Shortcuts", @"help");
+    addHelpMenu();
+    [status.menu addItem:NSMenuItem.separatorItem];
     addMenuItem(@"Settings…", @"settings");
     addUpdateMenuItem(status.menu);
     [status.menu addItem:NSMenuItem.separatorItem];

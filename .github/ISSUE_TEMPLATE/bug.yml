@@ -4,7 +4,9 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: This report is public. Use sample searches and replace personal names and file paths. Don't attach your library.json.
+      value: |
+        This report is **public**. Use sample searches and replace personal names and file paths. Don’t attach `library.json`.
+        For security or privacy concerns, [ask for a private channel](https://github.com/francarraras/vena/blob/main/PRIVACY.md#reporting-a-problem) instead.
   - type: input
     id: version
     attributes:

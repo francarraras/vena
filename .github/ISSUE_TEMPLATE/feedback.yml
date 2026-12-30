@@ -1,0 +1,31 @@
+name: Share feedback
+description: Tell us about one task that worked, got in your way or brought you back.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is a **public** conversation. Use made-up examples, not real searches, paths or project names. No screenshots or logs needed.
+        For a security or privacy concern, [ask for a private channel](https://github.com/francarraras/vena/blob/main/PRIVACY.md#reporting-a-problem) instead.
+  - type: dropdown
+    id: moment
+    attributes:
+      label: Where were you in Vena?
+      options:
+        - Downloading or opening Vena
+        - Finding an app, file or folder
+        - Putting together my first Stack
+        - Saving or reopening a workspace
+        - Using Vena again after a week
+        - Something else
+  - type: textarea
+    id: experience
+    attributes:
+      label: What were you trying to do, and how did it go?
+      description: A sentence or two is enough. If you got stuck, what did you try instead?
+    validations:
+      required: true
+  - type: textarea
+    id: return
+    attributes:
+      label: What made you keep using Vena or stop using it?
+      description: If this was your first try, feel free to skip this question.

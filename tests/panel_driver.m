@@ -366,6 +366,41 @@ static void launchStack(void) {
     }
 }
 
+static void checkTip(NSString *instruction) {
+    check(tips.window == panel && !tips.hiddenOrHasHiddenAncestor &&
+          NSMaxY(tips.frame) <= NSMinY(scroll.frame), @"tips are visible and do not cover results");
+    for (NSView *view in tips.subviews) {
+        if (![view isKindOfClass:NSTextField.class]) continue;
+        NSTextField *text = (NSTextField *)view;
+        if (![text.stringValue containsString:instruction]) continue;
+        check(text.fittingSize.width <= NSWidth(text.bounds) + 1, @"the complete next step fits");
+        return;
+    }
+    check(NO, @"the tip follows actual Stack membership");
+}
+
+static void checkTipToggle(void) {
+    NSText *editor = field.currentEditor;
+    NSRange selection = editor.selectedRange;
+    NSInteger row = table.selectedRow;
+    NSRect before = [panel convertRectToScreen:[field convertRect:field.bounds toView:nil]];
+    NSButton *hide = nil;
+    for (NSView *view in tips.subviews) if ([view isKindOfClass:NSButton.class]) hide = (NSButton *)view;
+    [hide performClick:nil];
+    check(tips.hidden && stackButton(@"TextEdit") && field.currentEditor == editor &&
+          NSEqualRanges(editor.selectedRange, selection) && table.selectedRow == row &&
+          NSEqualRects(before, [panel convertRectToScreen:[field convertRect:field.bounds toView:nil]]),
+          @"hiding tips keeps the next edit, search location, result and Stack");
+    key(kVK_ANSI_Slash, @"-", NSEventModifierFlagCommand);
+    checkTip(@"another");
+    key(kVK_ANSI_7, @"/", NSEventModifierFlagCommand | NSEventModifierFlagShift);
+    check(tips.hidden, @"Command Slash on a layout where slash is Shift–7");
+    key(kVK_ANSI_Slash, @"/", NSEventModifierFlagCommand);
+    checkTip(@"another");
+    check(!events.count && field.currentEditor == editor && NSEqualRanges(editor.selectedRange, selection),
+          @"replaying a tip leaves the query selected and queues no action");
+}
+
 static void drive(void) {
     if ([launchCheck hasPrefix:@"stack-"]) { launchStack(); return; }
     if (launchCheck) {
@@ -390,18 +425,24 @@ static void drive(void) {
     switch (step++) {
         case 0:
             check(panel.visible && field.currentEditor && rows.count, @"launch into search");
+            checkTip(@"Tab");
+            capture(@"first-stack");
             input(@"txed"); break;
         case 1:
             check(firstIs(@"TextEdit"), @"fuzzy search");
             actionsKey(); break;
         case 2:
             check(firstIs(@"Open"), @"actions for TextEdit");
+            check(tips.hidden, @"tips yield to the action drawer");
             capture(@"actions"); escapeKey(); break;
         case 3:
             check([field.stringValue isEqual:@"txed"] && firstIs(@"TextEdit"), @"back restores query");
             stageKey(); break;
         case 4:
             check([page[@"count"] intValue] == 1, @"stage an app");
+            checkTip(@"another");
+            checkTipToggle();
+            capture(@"first-stack-next");
             key(kVK_ANSI_F, @"f", NSEventModifierFlagCommand); break;
         case 5:
             check([field.stringValue isEqual:@"file "], @"enter file search");
@@ -414,9 +455,12 @@ static void drive(void) {
             stageKey(); break;
         case 8:
             check([page[@"count"] intValue] == 2 && [rows.firstObject[@"staged"] boolValue], @"stage a folder");
+            checkTip(@"Shift");
+            captureAppearances(@"first-stack-ready");
             capture(@"staged"); saveKey(); break;
         case 9:
             check([page[@"tool"] isEqual:@"Save Workspace"] && rows.count == 2 && firstIs(@"TextEdit"), @"ordered workspace preview");
+            check(tips.hidden, @"no open-once suggestion while naming a workspace");
             input(@"Deep work"); break;
         case 10:
             capture(@"name"); enterKey(); break;
@@ -489,7 +533,13 @@ static void drive(void) {
         case 40:
             check([hint.stringValue containsString:@"paused"], @"pause confirmed");
             onHotKey(NULL, NULL, NULL); onHotKey(NULL, NULL, NULL); break;
-        case 41: input(@">resume recent"); break;
+        case 41:
+            check(tips.hidden, @"tips do not return on the next hotkey invocation");
+            [host menu:[status.menu itemWithTitle:@"Stack Tips"]];
+            checkTip(@"Tab");
+            key(kVK_ANSI_Slash, @"/", NSEventModifierFlagCommand);
+            check(tips.hidden && !events.count, @"dismiss replayed tips without a search or launch");
+            input(@">resume recent"); break;
         case 42:
             check(firstIs(@"Resume Recent Launches"), @"pause persisted across recall"); enterKey(); break;
         case 43:
