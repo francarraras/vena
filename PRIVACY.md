@@ -23,7 +23,7 @@ Neither action removes pins, aliases or workspaces. Other apps and macOS may kee
 
 ### Appearance and tips
 
-Vena keeps appearance in local macOS preferences, outside the library. Builds with **Stack Tips** also remember whether they’ve shown the tips once. They don’t record which steps you completed.
+Vena keeps appearance in local macOS preferences, outside the library. Builds with **Stack Tips** keep one local preference to stop showing automatic tips after you hide them or reach the two-item tip. An interrupted first search does not set that preference. No step history, searches or analytics are recorded.
 
 If you launch Vena with `VENA_HOME` set to a separate folder, it uses `library.json` there instead. Appearance and tips last only for that session, without reading or changing your usual choices.
 
