@@ -37,7 +37,7 @@ In file search or a folder, **Tab** selects just the filename. Type the next nam
 
 Open Vena with **⌥ Space** or the V in the menu bar. The menu shows the active shortcut. If the saved shortcut is taken, Vena tries **⌥ Space**, **⌃ ⌥ Space**, then **⌃ ⌥ V** without replacing your preference. If all are taken, the menu still works. To quit, use **⌘ Q** or the menu.
 
-**Building from source?** The [unreleased changes](CHANGELOG.md) include Stack Tips in your first search. Press **⌘/** in search to hide or replay them, or choose **V → Stack Tips**. **V → Help & Feedback** opens the project links in your browser. These controls are not in the 0.4.0 download.
+**Building from source?** The [unreleased changes](CHANGELOG.md) include Stack Tips that follow you until you reach the two-item tip or hide them. If your first search is interrupted, they return next time. Press **⌘/** in search to hide or replay them, or choose **V → Stack Tips**. **V → Help & Feedback** opens the project links in your browser. These controls are not in the 0.4.0 download.
 
 ### Choose a look
 
