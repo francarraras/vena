@@ -16,7 +16,7 @@ static NSTextField *field, *heading, *position, *empty, *hint;
 static VenaKeyButton *files, *primary, *secondary, *guide, *stage;
 static VenaStackBar *stackBar;
 static VenaStackTips *tips;
-static BOOL wantsTips;
+static BOOL wantsTips, automaticTipsFinished;
 static NSString *const tipsKey = @"VenaHasSeenStackTips";
 static NSScrollView *scroll;
 static NSTableView *table;
@@ -215,6 +215,13 @@ static BOOL canShowTips(void) {
     return [page[@"tool"] isEqual:@"Actions"] && ![page[@"building"] boolValue];
 }
 
+// Persist only the local choice to stop showing automatic tips, never a history
+// of individual steps. An interrupted first attempt should still get help.
+static void finishAutomaticTips(void) {
+    automaticTipsFinished = YES;
+    [preferences setBool:YES forKey:tipsKey];
+}
+
 // Tips occupy at most two result rows. Keep the search field fixed when the
 // user hides them, including while its contents are selected for the next pick.
 static BOOL layoutResults(void) {
@@ -244,9 +251,10 @@ static BOOL layoutResults(void) {
             tips = [[VenaStackTips alloc] initWithFrame:NSMakeRect(10, VenaHeaderHeight + 9, width - 20, 56)
                                                 target:panel action:@selector(toggleStackTips:)];
             [panel.contentView addSubview:tips];
-            [preferences setBool:YES forKey:tipsKey];
         }
-        BOOL changed = [tips showStepForCount:[page[@"count"] unsignedIntegerValue]];
+        NSUInteger count = [page[@"count"] unsignedIntegerValue];
+        BOOL changed = [tips showStepForCount:count];
+        if (count >= 2 && !automaticTipsFinished) finishAutomaticTips();
         announce = changed || tips.hidden || !panel.visible;
         tips.hidden = NO;
     } else tips.hidden = YES;
@@ -278,6 +286,7 @@ static BOOL layoutResults(void) {
 - (void)toggleStackTips:(id)sender {
     if (!canShowTips()) return;
     wantsTips = !wantsTips;
+    if (!wantsTips && !automaticTipsFinished) finishAutomaticTips();
     layoutResults();
     if (table.selectedRow >= 0) [table scrollRowToVisible:table.selectedRow];
     footerContent();
@@ -408,7 +417,8 @@ static void createPanel(void) {
     // Appearance is a local UI preference, not library data. An isolated
     // VENA_HOME (including UI tests) must neither read nor change the real one.
     if (!getenv("VENA_HOME")) preferences = NSUserDefaults.standardUserDefaults;
-    wantsTips = ![preferences boolForKey:tipsKey];
+    automaticTipsFinished = [preferences boolForKey:tipsKey];
+    wantsTips = !automaticTipsFinished;
     NSInteger saved = [preferences integerForKey:lookKey];
     look = saved >= VenaOrbit && saved <= VenaEclipse ? saved : VenaOrbit;
     NSRect frame = NSMakeRect(0, 0, width, top + maxRows * rowHeight + footer);
@@ -566,7 +576,7 @@ void enqueuePreference(NSString *value) { queueEvent(@"preference", -1, value); 
 void dismissPanel(void) {
     if (!showing) return;
     showing = NO;
-    wantsTips = NO;
+    wantsTips = !automaticTipsFinished;
     stopSearch();
     [panel orderOut:nil];
     [stackBar removeFromSuperview];

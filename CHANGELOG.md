@@ -4,7 +4,7 @@
 
 ## Unreleased · available from source only
 
-- **Stack Tips** follow your selections the first time you open the panel. Press **⌘/** while searching to hide or replay them, or choose **V → Stack Tips**. Skipping a tip won’t clear your search or Stack.
+- **Stack Tips** follow your selections until you reach the two-item tip or hide them. If you close the panel before that, tips return the next time you search. Press **⌘/** while searching to hide or replay them, or choose **V → Stack Tips**. Skipping a tip won’t clear your search or Stack.
 - **V → Help & Feedback** opens the roadmap, release notes, privacy details and public forms in your browser. Vena sends no report on its own.
 
 These changes aren’t in the 0.4.0 download. They don’t change the workspace file format.

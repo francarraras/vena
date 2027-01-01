@@ -13,6 +13,7 @@ static NSMutableArray<NSNumber *> *latencies;
 static NSString *captureDir;
 static NSString *launchCheck;
 static NSUInteger step;
+static BOOL interruptedFirstTips;
 static const NSUInteger repetitions = 40;
 
 static uint64_t nanos(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
@@ -354,7 +355,10 @@ static void launchStack(void) {
         case 3:
             check([rows.firstObject[@"target"] isEqual:[root stringByAppendingPathComponent:@"Second.app"]], @"second isolated target");
             stageKey(); break;
-        case 4: typeNext(@"vena-no-result-cd3932b3"); break;
+        case 4:
+            check(automaticTipsFinished && [page[@"count"] intValue] == 2,
+                  @"reaching the final tip stops automatic tips on later searches");
+            typeNext(@"vena-no-result-cd3932b3"); break;
         case 5:
             check(!rows.count && [page[@"count"] intValue] == 2, @"stack available even with no result");
             key(kVK_Return, @"\r", NSEventModifierFlagShift);
@@ -387,7 +391,7 @@ static void checkTipToggle(void) {
     NSButton *hide = nil;
     for (NSView *view in tips.subviews) if ([view isKindOfClass:NSButton.class]) hide = (NSButton *)view;
     [hide performClick:nil];
-    check(tips.hidden && stackButton(@"TextEdit") && field.currentEditor == editor &&
+    check(tips.hidden && automaticTipsFinished && stackButton(@"TextEdit") && field.currentEditor == editor &&
           NSEqualRanges(editor.selectedRange, selection) && table.selectedRow == row &&
           NSEqualRects(before, [panel convertRectToScreen:[field convertRect:field.bounds toView:nil]]),
           @"hiding tips keeps the next edit, search location, result and Stack");
@@ -426,6 +430,16 @@ static void drive(void) {
         case 0:
             check(panel.visible && field.currentEditor && rows.count, @"launch into search");
             checkTip(@"Tab");
+            if (!interruptedFirstTips) {
+                check(!automaticTipsFinished, @"showing the first tip is not completion");
+                interruptedFirstTips = YES;
+                onHotKey(NULL, NULL, NULL);
+                check(!panel.visible, @"interrupt the first search before adding anything");
+                onHotKey(NULL, NULL, NULL);
+                step--;
+                break;
+            }
+            check(!automaticTipsFinished, @"tips return after an interrupted first search");
             capture(@"first-stack");
             input(@"txed"); break;
         case 1:
@@ -686,7 +700,7 @@ static void drive(void) {
 }
 
 void vena_present(const uint8_t *p, size_t n) {
-    if (!step) {
+    if (!step && !interruptedFirstTips) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
             check(NO, panel.visible ? @"no response before UI deadline" : @"test panel lost focus");
         });
@@ -697,7 +711,7 @@ void vena_present(const uint8_t *p, size_t n) {
     }
     renderPage(p, n);
     uint64_t now = nanos();
-    if (!step) {
+    if (!step && !interruptedFirstTips) {
         fprintf(stderr,"Executable initialization through first panel: %.2f ms\n", (now - start) / 1e6);
         captureDir = NSProcessInfo.processInfo.environment[@"VENA_CAPTURES"];
         launchCheck = NSProcessInfo.processInfo.environment[@"VENA_TEST_LAUNCH"];
